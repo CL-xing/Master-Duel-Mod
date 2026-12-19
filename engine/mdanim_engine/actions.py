@@ -348,6 +348,32 @@ def _of_remove(ctx, card):
     return data
 
 
+@register("normalart.apply")
+def _na_apply(ctx, card, image=None):
+    """把一张图写成普通 512×512 卡图；不登记超框。"""
+    from mdstudio.core.cards import CardDB
+    from mdstudio.errors import MDStudioError
+    from mdstudio.i18n import tr
+    from mdstudio.ops import normal_art as NA
+
+    if not image:
+        raise MDStudioError(tr("pick an image first"))
+    if not Path(image).is_file():
+        raise MDStudioError(tr("image not found: %s") % image)
+    db = CardDB(ctx.game).load()
+    real = db.placeholder_of(int(card))
+    if real:
+        raise MDStudioError(tr("card %s is a placeholder copy; the game renders %s")
+                            % (int(card), real))
+    return NA.apply(ctx, int(card), image)
+
+
+@register("normalart.remove")
+def _na_remove(ctx, card):
+    from mdstudio.ops import normal_art as NA
+    return NA.remove(ctx, int(card))
+
+
 @register("wallpaper.apply")
 def _wp_apply(ctx, image, which=("lobby", "shop")):
     """把一张图铺到大厅壁纸 / 商店背景的全部纹理上。"""

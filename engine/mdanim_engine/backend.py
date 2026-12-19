@@ -1193,7 +1193,7 @@ class Backend:
             """op → 界面上那三类。pack.* 的族在第二段，其余在第一段。"""
             a, _, b = str(op).partition(".")
             fam = b if a == "pack" else a
-            if fam in ("overframe", "art"):
+            if fam in ("overframe", "art", "normalart"):
                 return "art"
             if fam == "cutin":
                 return "cutin"
@@ -1529,6 +1529,23 @@ class Backend:
                 "width": meta["width"], "height": meta["height"],
                 "overframe": meta["overframe"]}
 
+    # ------------------------------------------------------------------ 普通卡图
+    def normalart_gate(self) -> dict:
+        """本工具写过普通卡图的卡号集合。"""
+        from mdstudio.ops import normal_art as NA
+
+        return {"cards": sorted(NA.ours(self._ctx()))}
+
+    def normalart_status(self, card: int) -> dict:
+        """当前卡图状态 + 普通 512×512 卡图能不能改。"""
+        from mdstudio.ops import normal_art as NA
+
+        ctx = self._ctx()
+        data = NA.status(ctx, int(card))
+        data["real"] = self._names(ctx).placeholder_of(int(card))
+        data.update(self._flags(self._index(ctx), int(card)))
+        return data
+
     # ------------------------------------------------------------------ Rush Duel
 
 
@@ -1846,6 +1863,8 @@ QUERY = {
     "overframe.status": lambda be, card, **kw: be.overframe_status(card),
     "overframe.current": lambda be, card, **kw: be.overframe_current(card),
     "overframe.gate": lambda be, **kw: be.overframe_gate(),
+    "normalart.gate": lambda be, **kw: be.normalart_gate(),
+    "normalart.status": lambda be, card, **kw: be.normalart_status(card),
     "overframe.preview": lambda be, card, art=None, subject=None,
         scale=1.0, dx=0, dy=0, lore_alpha=1.0, effect="", holo_scope="", **kw:
         be.overframe_preview(card, art=art, subject=subject,

@@ -93,7 +93,7 @@ public sealed partial class HistoryPage : Page
             {
                 "cutin" => ("复原", "cutin", "复原召唤动画"),
                 "runfx" => ("复原", "runfx", "复原卡牌特效"),
-                "art" => ("复原", "art", "复原超框卡图"),
+                "art" => ("复原", "art", "复原卡图"),
                 _ => ("复原", "", "复原改动"),
             };
         }
@@ -138,6 +138,7 @@ public sealed partial class HistoryPage : Page
         "cutin.spine" => ("动画", "cutin", "Spine 导入"),
         "runfx.video" or "runfx.borrow" or "pack.runfx" => ("卡牌特效", "runfx", "生成发动特效"),
         "overframe.set" or "pack.art" => ("超框卡图", "art", "修改超框卡图"),
+        "normalart.set" => ("普通卡图", "art", "修改普通卡图"),
         "undo" => ("复原", "", ""),   // 类别与筛选键由记录里的 kind 决定，见 Parse
         _ => ("", "", ""),
     };

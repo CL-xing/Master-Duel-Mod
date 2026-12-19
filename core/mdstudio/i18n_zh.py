@@ -1165,4 +1165,23 @@ ZH: dict[str, str] = {
     "Ef%s is still used by another card, kept": "Ef%s 还被别的卡用着，保留",
     "retired %s old effect(s) for %s": "已回收 %s 个旧特效（卡 %s）",
     "old effect cleanup failed for %s: %s": "旧特效回收失败：%s（%s）",
+
+    # ---- 普通 512×512 卡图 ----
+    "pick an image first": "请先选择一张图片",
+    "this card already has normal card art from this tool; restore it first":
+        "这张卡已经挂着本工具写的普通卡图，请先「复原」。",
+    "this card is registered as over-frame card art; use the over-frame page":
+        "这张卡当前是超框卡图，请到「超框卡图」页处理。",
+    "this card is not a standard 512x512 illustration (%sx%s)":
+        "这张卡不是普通 512×512 卡图（%s×%s）。",
+    "card %s already has normal card art from this tool. Restore it first.":
+        "卡 %s 已经挂着本工具写的普通卡图，请先「复原」。",
+    "card %s is over-frame card art; use the over-frame page instead":
+        "卡 %s 当前是超框卡图，请改用「超框卡图」页。",
+    "card %s is not a standard 512x512 illustration (%sx%s)":
+        "卡 %s 不是普通 512×512 卡图（%s×%s）。",
+    "card %s has no normal card art from this tool":
+        "卡 %s 没有本工具写的普通卡图。",
+    "card %s has normal card art from this tool. Restore it first.":
+        "卡 %s 已经挂着本工具写的普通卡图，请先「复原」。",
 }

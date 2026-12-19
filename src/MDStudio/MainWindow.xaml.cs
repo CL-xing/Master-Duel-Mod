@@ -226,6 +226,9 @@ public sealed partial class MainWindow : Window
                 case "cardart":
                     NavFrame.Navigate(typeof(CardArtPage));
                     break;
+                case "normalart":
+                    NavFrame.Navigate(typeof(NormalArtPage));
+                    break;
                 case "anim":
                     NavFrame.Navigate(typeof(AnimPage));
                     break;

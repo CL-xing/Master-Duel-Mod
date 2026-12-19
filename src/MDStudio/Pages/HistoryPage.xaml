@@ -53,7 +53,7 @@
                     <Button
                         x:Name="ChipArt"
                         Click="Filter_Changed"
-                        Content="超框"
+                        Content="卡图"
                         CornerRadius="6"
                         FontSize="12"
                         Padding="14,5"

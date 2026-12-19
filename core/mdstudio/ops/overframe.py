@@ -1726,6 +1726,10 @@ def apply(ctx, card_id: int, image, register_card: bool = True):
     from mdstudio.ops.tx import Tx
 
     card_id = int(card_id)
+    # 普通卡图与超框卡图共用同一个插图 bundle。普通卡图改完必须先复原，
+    # 否则这一笔会把它覆盖掉，而 journal 里还留着一条普通卡图记录。
+    if any(r.card == card_id and r.op == "normalart.set" for r in ctx.journal.load()):
+        raise MDStudioError(tr("card %s has normal card art from this tool. Restore it first.") % card_id)
     src, native = find_illust(ctx, card_id)
     if not src:
         raise MDStudioError(tr("card %s has no artwork bundle to write") % card_id)

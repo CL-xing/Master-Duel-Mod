@@ -961,7 +961,7 @@ public sealed partial class SettingsPage : Page
     /// <summary>后端那三类改动在界面上的叫法。</summary>
     private static string KindLabel(string kind) => kind switch
     {
-        "art" => "超框卡图",
+        "art" => "卡图",
         "cutin" => "召唤动画",
         "runfx" => "发动特效",
         _ => kind,

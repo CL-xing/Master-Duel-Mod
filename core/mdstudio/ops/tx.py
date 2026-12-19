@@ -342,7 +342,8 @@ def undo(ctx, records, keep_records=()):
     # 撤销纯特效 / 音效记录时不能去回填：同一张卡可能还挂着独立动画写的自映射
     # (cutin.own_anim 把 22804→14952 改成 22804→22804)，一回填就把动画改回借底图，
     # 资源还在、journal 还在，游戏却不播了。
-    anim_cards = [r.card for r in records if family(r.op) not in ("runfx", "sound")]
+    anim_cards = [r.card for r in records
+                  if family(r.op) not in ("runfx", "sound", "normalart")]
     if anim_cards:
         # 同一张卡还留着动画或超框的记录时不能回填：两个族共用 of_card_asset，
         # 回填会把剩下那套的登记改回「借底图」，资源还在、游戏却不认了。
@@ -513,7 +514,7 @@ def undo_summaries(records) -> dict:
         is_sound = fam == "sound"
         if is_sound:
             fam = "runfx"
-        elif fam == "overframe":
+        elif fam in ("overframe", "normalart"):
             fam = "art"
         if fam not in ("cutin", "runfx", "art"):
             continue
@@ -569,12 +570,12 @@ def undo_ids(ctx, ids) -> list:
 
 # 快捷复原覆盖的族。壁纸不在这里：它写的是 data.unity3d，复原要重写整个包，
 # 由壁纸页自己的「还原」处理（2026-11-24 用户定稿）。
-RESTORE_FAMILIES = ("cutin", "runfx", "sound", "overframe")
+RESTORE_FAMILIES = ("cutin", "runfx", "sound", "overframe", "normalart")
 
 # 界面上的三类勾选与族的对应关系。音效归在特效里：换过的音效本来就挂在特效上，
 # 单列一个勾选框没有意义（2026-11-24 用户定稿）。
-_KIND_OF_FAMILY = {"overframe": "art", "sound": "runfx"}
-_FAMILIES_OF_KIND = {"art": ("overframe",), "cutin": ("cutin",),
+_KIND_OF_FAMILY = {"overframe": "art", "normalart": "art", "sound": "runfx"}
+_FAMILIES_OF_KIND = {"art": ("overframe", "normalart"), "cutin": ("cutin",),
                      "runfx": ("runfx", "sound")}
 
 
