@@ -1,13 +1,13 @@
-"""普通 512×512 卡图：原地替换游戏的标准卡图，不改超框登记。
+"""普通 512×512 / 灵摆 512×1024 卡图：原地替换插图，不改超框登记。
 
 游戏里普通卡的插图资源与超框卡图是同一个 bundle：``Card/Images/Illust/tcg/<卡号>``。
-超框卡把它换成 704×1024（或 512×1024 满画幅）并往 ``of_card_asset`` 写登记；
-普通卡图只把这张 512×512 的插图换成玩家给的图，登记表一行都不动。
+普通卡是 512×512，灵摆卡是 512×1024。超框卡把它换成 704×1024（或 512×1024 满画幅）
+并往 ``of_card_asset`` 写登记；普通卡图只换插图本身，登记表一行都不动。
 
-这里刻意把范围收窄：
-* 只处理当前确实是 512×512 的普通卡图；
-* 已经登记成超框（官方或本工具做的）的卡不走这条路，避免 512 图配超框登记；
-* 同一张卡已有本工具的普通卡图时先点「复原」才能再生成，跟超框、动画同一口径。
+范围：
+* 普通卡只处理当前确实是 512×512 的插图，灵摆卡只处理 512×1024 的插图；
+* 已经登记成超框（官方或本工具做的）的卡不走这条路，它请用「超框卡图」页；
+* 同一张卡已有本工具的改写时先点「复原」才能再生成，跟超框、动画同一口径。
 
 写入仍走 Tx：原 bundle 进 baseline，复原时写回原版；游戏本体里的初始卡图
 （StreamingAssets）不会被动，只在当前账号缓存里新建一份。
@@ -28,6 +28,10 @@ log = logging.getLogger("mdstudio")
 OP = "normalart.set"
 OPS = (OP,)
 SIZE = 512
+NORMAL_SIZE = (512, 512)
+PENDULUM_SIZE = (512, 1024)
+KIND_NORMAL = "normal"
+KIND_PENDULUM = "pendulum"
 
 
 def _records(ctx, card: int):
@@ -42,19 +46,55 @@ def ours(ctx) -> set:
     return {int(r.card) for r in ctx.journal.load() if r.card and r.op in OPS}
 
 
-def fit_cover(img: Image.Image, size: int = SIZE) -> Image.Image:
-    """把任意尺寸的图按比例放大后居中裁成 size×size，保留透明通道。"""
+def target_size(ctx, card: int, code=None) -> tuple[int, int]:
+    """这张卡应该写多大：灵摆卡 512×1024，其余普通卡 512×512。
+
+    ``code`` 是 CardDB.frame_code(card) 的卡框/卡种值；调用方已经读过卡数据时
+    传进来，省得再开一次卡库。读不到就按普通 512×512 处理，后面尺寸校验还会拦。
+    """
+    if code is None:
+        try:
+            from mdstudio.core.cards import CardDB
+
+            code = CardDB(ctx.game).load().frame_code(int(card))
+        except Exception:
+            code = -1
+    try:
+        from mdstudio.ops import overframe as OF
+
+        if int(code) in OF.PENDULUM:
+            return PENDULUM_SIZE
+    except Exception:
+        pass
+    return NORMAL_SIZE
+
+
+def _kind(target) -> str:
+    return KIND_PENDULUM if tuple(target) == PENDULUM_SIZE else KIND_NORMAL
+
+
+def fit_cover(img: Image.Image, target=(SIZE, SIZE),
+              anchor_x: float = 0.5, anchor_y: float = 0.5) -> Image.Image:
+    """按 cover 方式缩放到 target，再按 anchor 裁成目标尺寸。
+
+    anchor_x / anchor_y 范围 0..1：0 取左/上，0.5 居中，1 取右/下。
+    图片本来就比目标小也一样会等比放大到填满；超框部分由 anchor 决定截哪一段。
+    这种裁法对 512×512 普通卡和 512×1024 灵摆卡通用。
+    """
+    tw, th = int(target[0]), int(target[1])
+    ax = max(0.0, min(1.0, float(anchor_x)))
+    ay = max(0.0, min(1.0, float(anchor_y)))
     img = img.convert("RGBA")
-    if img.size == (size, size):
+    if img.size == (tw, th):
         return img
-    k = max(size / max(img.width, 1), size / max(img.height, 1))
-    w = max(size, int(round(img.width * k)))
-    h = max(size, int(round(img.height * k)))
+    k = max(tw / max(img.width, 1), th / max(img.height, 1))
+    w = max(tw, int(round(img.width * k)))
+    h = max(th, int(round(img.height * k)))
     if (w, h) != img.size:
         img = img.resize((w, h), Image.LANCZOS)
-    left = (w - size) // 2
-    top = (h - size) // 2
-    return img.crop((left, top, left + size, top + size))
+    left = int(round((w - tw) * ax))
+    top = int(round((h - th) * ay))
+    return img.crop((left, top, left + tw, top + th))
 
 
 def _scratch_path(ctx, card: int) -> Path:
@@ -63,15 +103,18 @@ def _scratch_path(ctx, card: int) -> Path:
     return d / f"{int(card)}_game.png"
 
 
-def status(ctx, card: int) -> dict:
-    """这张卡的普通卡图状况。返回的 path 是导出到缓存的当前卡图，供界面预览。"""
+def status(ctx, card: int, code=None) -> dict:
+    """这张卡的卡图状况。返回的 path 是导出到缓存的当前卡图，供界面预览。"""
     from mdstudio.ops import overframe as OF
 
     card = int(card)
+    target = target_size(ctx, card, code)
     img, meta = OF.read_illust(ctx, card)
     if img is None:
         return {"exists": False, "error": meta.get("error"),
-                "ours": has_ours(ctx, card)}
+                "ours": has_ours(ctx, card),
+                "target_width": target[0], "target_height": target[1],
+                "kind": _kind(target)}
 
     try:
         registered = card in OF.gate_registered(ctx)
@@ -80,14 +123,15 @@ def status(ctx, card: int) -> dict:
 
     ours_here = has_ours(ctx, card)
     w, h = int(meta.get("width") or img.width), int(meta.get("height") or img.height)
-    normal = (w, h) == (SIZE, SIZE) and not meta.get("overframe")
-    eligible = normal and not registered and not ours_here
+    matches = (w, h) == target and not meta.get("overframe")
+    eligible = matches and not registered and not ours_here
     if ours_here:
         reason = tr("this card already has normal card art from this tool; restore it first")
     elif registered:
         reason = tr("this card is registered as over-frame card art; use the over-frame page")
-    elif not normal:
-        reason = tr("this card is not a standard 512x512 illustration (%sx%s)") % (w, h)
+    elif not matches:
+        reason = tr("this card is not a standard %sx%s illustration (%sx%s)") \
+                 % (target[0], target[1], w, h)
     else:
         reason = ""
 
@@ -105,17 +149,21 @@ def status(ctx, card: int) -> dict:
         "native": bool(meta.get("native")),
         "width": w,
         "height": h,
-        "normal": normal,
+        "normal": matches,
         "overframe": bool(meta.get("overframe")),
         "registered": registered,
         "ours": ours_here,
         "eligible": eligible,
         "reason": reason,
+        "target_width": target[0],
+        "target_height": target[1],
+        "kind": _kind(target),
     }
 
 
-def apply(ctx, card: int, image, dry_run: bool = False):
-    """把 image 处理成 512×512 并写进当前账号的卡图 bundle。"""
+def apply(ctx, card: int, image, code=None,
+          anchor_x: float = 0.5, anchor_y: float = 0.5):
+    """把 image 裁成目标尺寸（普通 512×512 / 灵摆 512×1024）并写进卡图 bundle。"""
     from mdstudio.ops import overframe as OF
 
     card = int(card)
@@ -133,28 +181,33 @@ def apply(ctx, card: int, image, dry_run: bool = False):
     if not src:
         raise MDStudioError(tr("card %s has no artwork on disk") % card)
 
+    target = target_size(ctx, card, code)
     cur, meta = OF.read_illust(ctx, card)
     if cur is None:
         raise MDStudioError(meta.get("error") or tr("card %s has no artwork") % card)
-    if cur.size != (SIZE, SIZE) or meta.get("overframe"):
-        raise MDStudioError(tr("card %s is not a standard 512x512 illustration (%sx%s)")
-                           % (card, cur.width, cur.height))
+    if cur.size != target or meta.get("overframe"):
+        raise MDStudioError(tr("card %s is not a standard %sx%s illustration (%sx%s)")
+                           % (card, target[0], target[1], cur.width, cur.height))
 
     with Image.open(image) as im:
-        img = fit_cover(im)
+        img = fit_cover(im, target, anchor_x, anchor_y)
 
     tx = Tx(ctx, OP, card)
     h = get_crc(OF.illust_logical(card))
     tx.put_file(h, OF._replace_illust(src.read_bytes(), img))
-    tx.rec.meta = {"source": str(image), "size": SIZE, "native_source": bool(native)}
+    tx.rec.meta = {"source": str(image), "width": target[0], "height": target[1],
+                   "kind": _kind(target), "native_source": bool(native),
+                   "anchor_x": round(max(0.0, min(1.0, float(anchor_x))), 4),
+                   "anchor_y": round(max(0.0, min(1.0, float(anchor_y))), 4)}
     tx.commit()
     return {"path": str(ctx.game.path_for(h)),
             "native_source": bool(native),
-            "width": SIZE, "height": SIZE}
+            "width": target[0], "height": target[1],
+            "kind": _kind(target)}
 
 
 def remove(ctx, card: int):
-    """撤掉这张卡的普通卡图，回到本工具动手前的样子。"""
+    """撤掉这张卡的普通/灵摆卡图，回到本工具动手前的样子。"""
     card = int(card)
     recs = _records(ctx, card)
     if not recs:

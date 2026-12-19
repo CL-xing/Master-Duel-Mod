@@ -3,7 +3,7 @@ using Microsoft.UI.Xaml;
 
 namespace MDStudio.Models;
 
-/// <summary>普通 512×512 卡图页的卡片行。</summary>
+/// <summary>普通 / 灵摆卡图页的卡片行。</summary>
 public sealed class NormalArtCardItem : INotifyPropertyChanged
 {
     public int Id { get; init; }
@@ -35,7 +35,7 @@ public sealed class NormalArtCardItem : INotifyPropertyChanged
     private bool _ourNormalArt;
     private bool _overframe;
 
-    /// <summary>本工具给这张卡写过普通 512×512 卡图。</summary>
+    /// <summary>本工具给这张卡写过普通 512×512 或灵摆 512×1024 卡图。</summary>
     public bool OurNormalArt
     {
         get => _ourNormalArt;
@@ -62,7 +62,7 @@ public sealed class NormalArtCardItem : INotifyPropertyChanged
     }
 
     public string Tag =>
-        OurNormalArt ? "自改普通卡图" : Overframe ? "超框卡" : "";
+        OurNormalArt ? "自改卡图" : Overframe ? "超框卡" : "";
 
     public Visibility TagVisibility =>
         Tag.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -71,7 +71,7 @@ public sealed class NormalArtCardItem : INotifyPropertyChanged
         OurNormalArt ? "self" : Overframe ? "official" : "none";
 
     public string TagTip =>
-        OurNormalArt ? "本工具写入的普通 512×512 卡图"
+        OurNormalArt ? "本工具写入的普通 512×512 / 灵摆 512×1024 卡图"
         : Overframe ? "这张卡当前是超框卡图，请使用「超框卡图」页"
         : "";
 

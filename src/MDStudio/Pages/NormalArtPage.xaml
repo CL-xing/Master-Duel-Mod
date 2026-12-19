@@ -236,7 +236,8 @@
                             <Grid
                                 x:Name="PreviewSlot"
                                 Width="288"
-                                Height="288">
+                                Height="288"
+                                HorizontalAlignment="Left">
                                 <Rectangle
                                     x:Name="EmptySlot"
                                     Stroke="{ThemeResource TextFillColorTertiaryBrush}"
@@ -248,7 +249,10 @@
                                     x:Name="ArtImg"
                                     Width="288"
                                     Height="288"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"
                                     IsHitTestVisible="False"
+                                    RenderTransformOrigin="0,0"
                                     Stretch="UniformToFill"
                                     Visibility="Collapsed" />
                                 <TextBlock
@@ -296,7 +300,7 @@
 
                                         <TextBlock
                                             Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="新卡图（写入时自动居中裁成 512×512）" />
+                                            Text="新卡图（写入时自动裁成目标尺寸：普通 512×512 / 灵摆 512×1024）" />
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -308,6 +312,7 @@
                                                 IsReadOnly="True"
                                                 PlaceholderText="选择一张 PNG / JPG / WebP" />
                                             <Button
+                                                x:Name="PickImageButton"
                                                 Grid.Column="1"
                                                 HorizontalAlignment="Stretch"
                                                 Click="PickImage_Click"
@@ -316,14 +321,59 @@
                                         <TextBlock
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="非正方形图片会按比例放大后居中裁切填满，保留透明通道。"
+                                            Text="图片会按比例放大填满目标尺寸；比例不同时用下面的滑块决定裁哪一段，透明通道保留。"
                                             TextWrapping="Wrap" />
+                                        <TextBlock
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="裁剪位置（左/上是 0%，居中 50%，右/下是 100%）" />
+                                        <Grid ColumnSpacing="8" RowSpacing="4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="水平" />
+                                            <Slider
+                                                x:Name="CropXSlider"
+                                                Grid.Column="1"
+                                                IsEnabled="False"
+                                                IsThumbToolTipEnabled="True"
+                                                Maximum="1"
+                                                Minimum="0"
+                                                StepFrequency="0.01"
+                                                Value="0.5"
+                                                ValueChanged="CropSlider_ValueChanged" />
+                                            <TextBlock
+                                                Grid.Row="1"
+                                                VerticalAlignment="Center"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="垂直" />
+                                            <Slider
+                                                x:Name="CropYSlider"
+                                                Grid.Row="1"
+                                                Grid.Column="1"
+                                                IsEnabled="False"
+                                                IsThumbToolTipEnabled="True"
+                                                Maximum="1"
+                                                Minimum="0"
+                                                StepFrequency="0.01"
+                                                Value="0.5"
+                                                ValueChanged="CropSlider_ValueChanged" />
+                                        </Grid>
                                         <Button
                                             x:Name="ApplyBtn"
                                             MinWidth="120"
                                             HorizontalAlignment="Left"
                                             Click="ApplyBtn_Click"
-                                            Content="生成普通卡图"
+                                            Content="生成卡图"
                                             IsEnabled="False"
                                             Style="{StaticResource AccentButtonStyle}" />
                                     </StackPanel>

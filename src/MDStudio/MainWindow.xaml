@@ -91,7 +91,7 @@
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem
-                    Content="普通卡图"
+                    Content="普通/灵摆卡图"
                     Tag="normalart">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8B9;" />

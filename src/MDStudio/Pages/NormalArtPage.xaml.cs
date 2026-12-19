@@ -4,30 +4,39 @@ using MDStudio.Models;
 using MDStudio.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
+using Windows.Foundation;
 using Windows.Storage.Pickers;
 
 namespace MDStudio.Pages;
 
 /// <summary>
-/// 普通 512×512 卡图页：只替换<b>标准普通卡</b>的插图纹理，不登记超框。
+/// 普通 / 灵摆卡图页：替换普通 512×512 或灵摆 512×1024 的插图纹理，不登记超框。
 ///
 /// 游戏里普通卡图的 bundle 与超框卡图共用同一个资源
-/// （Card/Images/Illust/tcg/&lt;卡号&gt;）。这里只允许当前确实是 512×512 的普通卡：
-/// 超框卡走「超框卡图」页，灵摆等 512×1024 的卡也不处理，避免写出尺寸与声明不一致的图。
+/// （Card/Images/Illust/tcg/&lt;卡号&gt;）。这里只允许当前尺寸与卡型相符、且没有
+/// 超框登记的卡：超框卡走「超框卡图」页。目标尺寸由卡框/卡种决定；超出目标比例的
+/// 图片按 cover 方式缩放，再用“水平/垂直裁剪位置”滑块决定截哪一段。
 /// </summary>
 public sealed partial class NormalArtPage : Page
 {
     private readonly ObservableCollection<NormalArtCardItem> _shown = new();
     private readonly HashSet<int> _ourIds = new();
     private readonly HashSet<int> _overframeIds = new();
+    private readonly TranslateTransform _artShift = new();
     private NormalArtCardItem? _current;
     private string? _imagePath;
+    private BitmapImage? _selectedBmp;
     private bool _ready;
     private bool _eligible;
     private bool _ours;
     private bool _locked;
+    private bool _cropReady;
+    private double _viewportW = 288, _viewportH = 288;
+    private int _targetW = 512, _targetH = 512;
     private int _selectGen;
     private bool _suppressSelect;
     private CancellationTokenSource? _searchCts;
@@ -39,6 +48,8 @@ public sealed partial class NormalArtPage : Page
     {
         InitializeComponent();
         CardList.ItemsSource = _shown;
+        ArtImg.RenderTransform = _artShift;
+        _cropReady = true;
         ClearDetail();
         _ready = true;
     }
@@ -56,7 +67,7 @@ public sealed partial class NormalArtPage : Page
         }
         if (App.MainBusy && _shown.Count > 0) return;
 
-        SetBusy(true, "正在读取普通卡图状态…");
+        SetBusy(true, "正在读取卡图状态…");
         try
         {
             await RefreshGateAsync();
@@ -91,7 +102,7 @@ public sealed partial class NormalArtPage : Page
         }
         catch
         {
-            // 超框登记表读不到只影响行标签，不影响普通卡图功能。
+            // 超框登记表读不到只影响行标签，不影响普通/灵摆卡图功能。
         }
         Retag();
     }
@@ -292,6 +303,7 @@ public sealed partial class NormalArtPage : Page
         _locked = false;
         RestoreButton.IsEnabled = false;
         ApplyBtn.IsEnabled = false;
+        SetPreviewViewportForTarget(512, 512);
 
         // 旧预览先收起来，等状态读回来再放新图，避免切卡时还看着上一张。
         ArtImg.Source = null;
@@ -311,6 +323,15 @@ public sealed partial class NormalArtPage : Page
                 ["card"] = item.Id,
             });
             if (gen != _selectGen) return;
+
+            var targetW = data.ValueKind == JsonValueKind.Object &&
+                          data.TryGetProperty("target_width", out var twv) ? twv.GetInt32() : 512;
+            var targetH = data.ValueKind == JsonValueKind.Object &&
+                          data.TryGetProperty("target_height", out var thv) ? thv.GetInt32() : 512;
+            if (targetW <= 0 || targetH <= 0) { targetW = 512; targetH = 512; }
+            _targetW = targetW;
+            _targetH = targetH;
+            SetPreviewViewportForTarget(targetW, targetH);
 
             var exists = data.ValueKind == JsonValueKind.Object &&
                          data.TryGetProperty("exists", out var ex) && ex.GetBoolean();
@@ -340,10 +361,7 @@ public sealed partial class NormalArtPage : Page
             {
                 var bmp = await LoadFileBitmapAsync(path);
                 if (gen != _selectGen) return;
-                ArtImg.Source = bmp;
-                ArtImg.Visibility = Visibility.Visible;
-                EmptySlot.Visibility = Visibility.Collapsed;
-                PreviewHint.Visibility = Visibility.Collapsed;
+                ShowCurrentPreview(bmp);
             }
             else
             {
@@ -363,15 +381,17 @@ public sealed partial class NormalArtPage : Page
                     unknown ? "游戏里出现了工具还不认识的卡型，这一版不处理。"
                             : unreleased ? "这张卡还没上线，游戏里看不到，暂时不能修改卡图。"
                             : "卡数据没读出来，先修好游戏数据再来。");
+                PickImageButton.IsEnabled = false;
                 return;
             }
 
             if (_ours)
             {
-                // 已经挂着本工具写的普通卡图：要换图先复原。仍保留编辑区，
+                // 已经挂着本工具写的卡图：要换图先复原。仍保留编辑区，
                 // 让用户能看到当前图并直接点右上角复原。
                 SetEditable(true);
-                InfoText.Text = "这张卡已经挂着本工具写的普通 512×512 卡图。要换一张，请先点右上角「复原」。";
+                InfoText.Text = $"这张卡已经挂着本工具写的 {w} × {h} 卡图。要换一张，请先点右上角「复原」。";
+                PickImageButton.IsEnabled = false;
                 ApplyBtn.IsEnabled = false;
                 RestoreButton.IsEnabled = true;
                 return;
@@ -379,15 +399,17 @@ public sealed partial class NormalArtPage : Page
 
             if (!_eligible)
             {
-                SetEditable(false, "这张卡不是普通 512×512 卡图",
+                SetEditable(false, $"这张卡不是 {targetW} × {targetH} 卡图",
                     string.IsNullOrEmpty(reason)
-                        ? "普通卡图功能只支持当前为 512×512 的普通卡。"
+                        ? "普通/灵摆卡图功能只支持 512×512 的普通卡和 512×1024 的灵摆卡。"
                         : reason);
+                PickImageButton.IsEnabled = false;
                 return;
             }
 
             SetEditable(true);
-            InfoText.Text = "当前是普通 512×512 卡图，可以替换。写入只改当前账号缓存里的插图 bundle，不改超框登记。";
+            InfoText.Text = $"当前是 {w} × {h} 卡图，可以替换。写入只改当前账号缓存里的插图 bundle，不改超框登记。";
+            PickImageButton.IsEnabled = true;
             ApplyBtn.IsEnabled = _imagePath is not null;
             RestoreButton.IsEnabled = false;
         }
@@ -407,9 +429,12 @@ public sealed partial class NormalArtPage : Page
         _eligible = false;
         _ours = false;
         _locked = false;
+        _targetW = 512;
+        _targetH = 512;
         CardName.Text = "选一张卡";
         CardMeta.Text = "";
         ResetImage();
+        SetPreviewViewportForTarget(512, 512);
         ArtImg.Source = null;
         ArtImg.Visibility = Visibility.Collapsed;
         EmptySlot.Visibility = Visibility.Visible;
@@ -418,6 +443,7 @@ public sealed partial class NormalArtPage : Page
         PreviewCaption.Text = "";
         ApplyBtn.IsEnabled = false;
         RestoreButton.IsEnabled = false;
+        PickImageButton.IsEnabled = true;
         InfoText.Text = "";
         SetEditable(false);
     }
@@ -437,7 +463,79 @@ public sealed partial class NormalArtPage : Page
     private void ResetImage()
     {
         _imagePath = null;
+        _selectedBmp = null;
         ImageBox.Text = "";
+        _artShift.X = 0;
+        _artShift.Y = 0;
+        _cropReady = false;
+        CropXSlider.IsEnabled = false;
+        CropYSlider.IsEnabled = false;
+        CropXSlider.Value = 0.5;
+        CropYSlider.Value = 0.5;
+        _cropReady = true;
+    }
+
+    private void SetPreviewViewportForTarget(int targetW, int targetH)
+    {
+        if (targetW <= 0 || targetH <= 0) { targetW = 512; targetH = 512; }
+        var scale = Math.Min(288.0 / targetW, 432.0 / targetH);
+        SetViewport(Math.Round(targetW * scale), Math.Round(targetH * scale));
+    }
+
+    private void SetViewport(double w, double h)
+    {
+        if (w <= 0 || h <= 0) return;
+        _viewportW = w;
+        _viewportH = h;
+        PreviewHost.Width = w;
+        PreviewSlot.Width = w;
+        PreviewSlot.Height = h;
+        PreviewSlot.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
+    }
+
+    private void ShowCurrentPreview(BitmapImage bmp)
+    {
+        _selectedBmp = null;
+        _artShift.X = 0;
+        _artShift.Y = 0;
+        ArtImg.Width = _viewportW;
+        ArtImg.Height = _viewportH;
+        ArtImg.Source = bmp;
+        ArtImg.Visibility = Visibility.Visible;
+        EmptySlot.Visibility = Visibility.Collapsed;
+        PreviewHint.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateCropPreview()
+    {
+        if (_selectedBmp is null || _targetW <= 0 || _targetH <= 0) return;
+        var iw = _selectedBmp.PixelWidth;
+        var ih = _selectedBmp.PixelHeight;
+        if (iw <= 0 || ih <= 0) return;
+
+        // 跟后端 fit_cover 同一套算法：先缩到 cover 的目标像素尺寸，再按 anchor 裁，
+        // 最后按视口 / 目标的比例缩到屏幕上，滑块调到哪就预览到哪。
+        var k = Math.Max((double)_targetW / iw, (double)_targetH / ih);
+        var rw = Math.Max(_targetW, Math.Round(iw * k));
+        var rh = Math.Max(_targetH, Math.Round(ih * k));
+        var left = Math.Round((rw - _targetW) * CropXSlider.Value);
+        var top = Math.Round((rh - _targetH) * CropYSlider.Value);
+        var sx = _viewportW / _targetW;
+        var sy = _viewportH / _targetH;
+        ArtImg.Width = rw * sx;
+        ArtImg.Height = rh * sy;
+        _artShift.X = -left * sx;
+        _artShift.Y = -top * sy;
+        ArtImg.Source = _selectedBmp;
+        ArtImg.Visibility = Visibility.Visible;
+        EmptySlot.Visibility = Visibility.Collapsed;
+        PreviewHint.Visibility = Visibility.Collapsed;
+    }
+
+    private void CropSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (!_cropReady) return;
+        UpdateCropPreview();
     }
 
     private async Task<string?> PickImageAsync()
@@ -466,13 +564,18 @@ public sealed partial class NormalArtPage : Page
         _imagePath = f;
         ImageBox.Text = Path.GetFileName(f);
         var bmp = await LoadFileBitmapAsync(f);
-        ArtImg.Source = bmp;
-        ArtImg.Visibility = Visibility.Visible;
-        EmptySlot.Visibility = Visibility.Collapsed;
-        PreviewHint.Visibility = Visibility.Collapsed;
-        PreviewCaption.Text = "新卡图预览（写入为 512 × 512）";
-        ApplyBtn.IsEnabled = _eligible && !_locked && !_ours;
-        SetStatus("已选择新卡图，点「生成普通卡图」写入游戏。");
+        _selectedBmp = bmp;
+        _cropReady = false;
+        CropXSlider.Value = 0.5;
+        CropYSlider.Value = 0.5;
+        _cropReady = true;
+        var canCrop = _eligible && !_locked && !_ours;
+        CropXSlider.IsEnabled = canCrop;
+        CropYSlider.IsEnabled = canCrop;
+        UpdateCropPreview();
+        PreviewCaption.Text = $"新卡图预览（写入为 {_targetW} × {_targetH}）";
+        ApplyBtn.IsEnabled = canCrop;
+        SetStatus("已选择新卡图，可调整裁剪位置后点「生成卡图」写入游戏。");
     }
 
     private static async Task<BitmapImage> LoadFileBitmapAsync(string path)
@@ -491,7 +594,7 @@ public sealed partial class NormalArtPage : Page
         if (!_eligible || _ours || _locked)
         {
             await Dialogs.InfoAsync(XamlRoot, "现在不能写入",
-                "这张卡当前不可写，或已经挂着本工具写的普通卡图。");
+                "这张卡当前不可写，或已经挂着本工具写的卡图。");
             return;
         }
 
@@ -499,23 +602,25 @@ public sealed partial class NormalArtPage : Page
         var title = _current.Title;
         var meta = string.IsNullOrEmpty(_current.SubtypeCn)
             ? _current.IdText : $"{_current.IdText} · {_current.SubtypeCn}";
-        var ok = await Dialogs.ConfirmAsync(XamlRoot, "生成普通卡图？",
-            "用选中的图片替换这张卡的普通 512×512 卡图。不会改超框登记。",
-            "生成普通卡图", title, meta, "之后点「复原」可以还原。");
+        var ok = await Dialogs.ConfirmAsync(XamlRoot, "生成卡图？",
+            $"用选中的图片替换这张卡的 {_targetW} × {_targetH} 卡图。不会改超框登记。",
+            "生成卡图", title, meta, "之后点「复原」可以还原。");
         if (!ok) return;
 
         ApplyBtn.IsEnabled = false;
-        SetBusy(true, App.DryRun ? "正在写普通卡图（预演）…" : "正在写普通卡图…");
+        SetBusy(true, App.DryRun ? "正在写卡图（预演）…" : "正在写卡图…");
         SetLocked(true);
         string? resultTitle = null, resultBody = null;
         bool resultDanger = false;
-        var resultDone = App.DryRun ? "预演结束，没有写游戏文件" : $"{title}：普通卡图已写入";
+        var resultDone = App.DryRun ? "预演结束，没有写游戏文件" : $"{title}：卡图已写入";
         try
         {
             var data = await engine.CallAsync("normalart.apply", new Dictionary<string, object?>
             {
                 ["card"] = id,
                 ["image"] = _imagePath,
+                ["anchor_x"] = (double)CropXSlider.Value,
+                ["anchor_y"] = (double)CropYSlider.Value,
                 ["dry_run"] = App.DryRun,
             });
             var nativeSource = data.ValueKind == JsonValueKind.Object &&
@@ -532,8 +637,8 @@ public sealed partial class NormalArtPage : Page
             resultBody = App.DryRun
                 ? "流程跑通了，没有写游戏文件。"
                 : nativeSource
-                    ? $"{title} 的普通卡图已写入。这张卡的卡图在游戏本体，已补到当前账号缓存。"
-                    : $"{title} 的普通卡图已写入。完全退出游戏再重开才会加载。";
+                    ? $"{title} 的卡图已写入。这张卡的卡图在游戏本体，已补到当前账号缓存。"
+                    : $"{title} 的卡图已写入。完全退出游戏再重开才会加载。";
             resultTitle = App.DryRun ? "预演完成" : "完成";
         }
         catch (EngineException ex) when (ex.Kind == "Canceled")
@@ -543,7 +648,7 @@ public sealed partial class NormalArtPage : Page
         catch (Exception ex)
         {
             SetStatus("写入失败：" + ex.Message);
-            App.AddLog("ERROR", $"{title} 普通卡图写入失败：{ex.Message}");
+            App.AddLog("ERROR", $"{title} 卡图写入失败：{ex.Message}");
             ApplyBtn.IsEnabled = _eligible && !_locked && !_ours && _imagePath is not null;
             resultTitle = "失败";
             resultBody = $"游戏文件没有改动。\n{ex.Message}";
@@ -564,8 +669,8 @@ public sealed partial class NormalArtPage : Page
     private async void RestoreBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_current is null || App.Engine is not { } engine) return;
-        if (!await Dialogs.ConfirmAsync(XamlRoot, "复原普通卡图",
-            "回到本工具改动之前的样子，普通卡图登记一并撤掉。",
+        if (!await Dialogs.ConfirmAsync(XamlRoot, "复原卡图",
+            "回到本工具改动之前的样子，不会动超框登记。",
             "复原", _current.Title,
             string.IsNullOrEmpty(_current.SubtypeCn) ? _current.IdText : $"{_current.IdText} · {_current.SubtypeCn}",
             "这一步不能撤销。"))
