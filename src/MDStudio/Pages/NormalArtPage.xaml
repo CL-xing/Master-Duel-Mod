@@ -237,7 +237,15 @@
                                 x:Name="PreviewSlot"
                                 Width="288"
                                 Height="288"
-                                HorizontalAlignment="Left">
+                                HorizontalAlignment="Left"
+                                Background="{ThemeResource LayerFillColorAltBrush}"
+                                DoubleTapped="PreviewSlot_DoubleTapped"
+                                IsDoubleTapEnabled="True"
+                                PointerCaptureLost="PreviewSlot_PointerCaptureLost"
+                                PointerMoved="PreviewSlot_PointerMoved"
+                                PointerPressed="PreviewSlot_PointerPressed"
+                                PointerReleased="PreviewSlot_PointerReleased"
+                                PointerWheelChanged="PreviewSlot_PointerWheelChanged">
                                 <Rectangle
                                     x:Name="EmptySlot"
                                     Stroke="{ThemeResource TextFillColorTertiaryBrush}"
@@ -299,8 +307,9 @@
                                             TextWrapping="Wrap" />
 
                                         <TextBlock
+                                            x:Name="TargetHint"
                                             Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="新卡图（写入时自动裁成目标尺寸：普通 512×512 / 灵摆 512×1024）" />
+                                            Text="新卡图（按游戏实装插图区构图）" />
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -321,53 +330,55 @@
                                         <TextBlock
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="图片会按比例放大填满目标尺寸；比例不同时用下面的滑块决定裁哪一段，透明通道保留。"
+                                            Text="图片会在实装插图区里预览；左键拖动、滚轮或下面滑杆缩放，图片能缩到画框以内，透明处会保留。"
                                             TextWrapping="Wrap" />
                                         <TextBlock
                                             Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="裁剪位置（左/上是 0%，居中 50%，右/下是 100%）" />
-                                        <Grid ColumnSpacing="8" RowSpacing="4">
+                                            Text="大小与位置" />
+                                        <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
                                             <TextBlock
                                                 VerticalAlignment="Center"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                 Style="{StaticResource CaptionTextBlockStyle}"
-                                                Text="水平" />
+                                                Text="缩放" />
                                             <Slider
-                                                x:Name="CropXSlider"
+                                                x:Name="ZoomSlider"
                                                 Grid.Column="1"
                                                 IsEnabled="False"
                                                 IsThumbToolTipEnabled="True"
-                                                Maximum="1"
-                                                Minimum="0"
-                                                StepFrequency="0.01"
-                                                Value="0.5"
-                                                ValueChanged="CropSlider_ValueChanged" />
-                                            <TextBlock
-                                                Grid.Row="1"
-                                                VerticalAlignment="Center"
-                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                Style="{StaticResource CaptionTextBlockStyle}"
-                                                Text="垂直" />
-                                            <Slider
-                                                x:Name="CropYSlider"
-                                                Grid.Row="1"
-                                                Grid.Column="1"
-                                                IsEnabled="False"
-                                                IsThumbToolTipEnabled="True"
-                                                Maximum="1"
-                                                Minimum="0"
-                                                StepFrequency="0.01"
-                                                Value="0.5"
-                                                ValueChanged="CropSlider_ValueChanged" />
+                                                Maximum="2000"
+                                                Minimum="1"
+                                                StepFrequency="1"
+                                                Value="100"
+                                                ValueChanged="ZoomSlider_ValueChanged" />
                                         </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                x:Name="ZoomText"
+                                                VerticalAlignment="Center"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="100%" />
+                                            <Button
+                                                x:Name="ResetViewButton"
+                                                Grid.Column="1"
+                                                Click="ResetView_Click"
+                                                Content="铺满画框"
+                                                IsEnabled="False" />
+                                        </Grid>
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="左键拖动图片，滚轮或滑杆缩放，双击画面恢复铺满。"
+                                            TextWrapping="Wrap" />
                                         <Button
                                             x:Name="ApplyBtn"
                                             MinWidth="120"

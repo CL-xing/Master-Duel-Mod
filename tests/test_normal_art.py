@@ -1,4 +1,4 @@
-"""普通 512×512 / 灵摆 512×1024 卡图的回归测试。"""
+"""普通 / 灵摆卡图的回归测试。"""
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,39 +30,50 @@ def _ctx(records=()):
     return SimpleNamespace(journal=_Journal(records), game=None)
 
 
-def test_fit_cover_square_keeps_alpha():
-    img = Image.new("RGBA", (512, 512), (255, 0, 0, 128))
-    out = NA.fit_cover(img)
-    assert out.size == (512, 512)
-    assert out.getpixel((0, 0))[3] == 128
+def test_shape_contract_accepts_square_and_tall_only():
+    assert NA.shape_kind(512, 512) == "normal"
+    assert NA.shape_kind(1024, 1024) == "normal"
+    assert NA.shape_kind(512, 1024) == "pendulum"
+    assert NA.shape_kind(1024, 2048) == "pendulum"
+    assert NA.shape_kind(704, 1024) == "other"
 
 
-def test_fit_cover_wide_and_tall_center_crop():
-    wide = Image.new("RGBA", (1024, 512), (255, 0, 0, 255))
-    tall = Image.new("RGBA", (512, 1024), (0, 0, 255, 255))
-    assert NA.fit_cover(wide).size == (512, 512)
-    assert NA.fit_cover(tall).size == (512, 512)
+def test_pendulum_display_uses_visible_art_window():
+    assert NA.display_size("pendulum", 512, 1024) == (512, 383)
+    assert NA.display_size("pendulum", 1024, 2048) == (1024, 765)
+    assert NA.display_size("normal", 512, 512) == (512, 512)
 
 
-def test_target_size_distinguishes_pendulum():
-    assert NA.target_size(_ctx(), 1, code=13) == (512, 1024)
-    assert NA.target_size(_ctx(), 1, code=0) == (512, 512)
+def test_pendulum_storage_window_matches_card_frame():
+    x, y, w, h = NA.storage_window(512, 1024)
+    assert 0 <= x < 2
+    assert 0 <= y < 2
+    assert 510 <= w <= 512
+    assert 596 <= h <= 598
 
 
-def test_fit_cover_pendulum_target():
-    img = Image.new("RGBA", (1024, 1024), (10, 20, 30, 255))
-    out = NA.fit_cover(img, (512, 1024))
-    assert out.size == (512, 1024)
+def test_render_display_scales_and_offsets():
+    source = Image.new("RGBA", (100, 100), (255, 0, 0, 255))
+    canvas = NA.render_display(source, 512, 512, 1.0)
+    assert canvas.size == (512, 512)
+    assert canvas.getpixel((256, 256))[:3] == (255, 0, 0)
+    assert canvas.getpixel((0, 0))[3] == 0
+
+    moved = NA.render_display(source, 512, 512, 1.0, offset_x=100, offset_y=0)
+    assert moved.getpixel((356, 256))[:3] == (255, 0, 0)
+    assert moved.getpixel((156, 256))[3] == 0
 
 
-def test_fit_cover_anchor_selects_left_or_right():
-    img = Image.new("RGBA", (1024, 512), (255, 0, 0, 255))
-    right = Image.new("RGBA", (512, 512), (0, 0, 255, 255))
-    img.paste(right, (512, 0))
-    left_crop = NA.fit_cover(img, (512, 512), anchor_x=0.0, anchor_y=0.5)
-    right_crop = NA.fit_cover(img, (512, 512), anchor_x=1.0, anchor_y=0.5)
-    assert left_crop.getpixel((0, 0))[:3] == (255, 0, 0)
-    assert right_crop.getpixel((0, 0))[:3] == (0, 0, 255)
+def test_pendulum_roundtrip_uses_art_window_not_full_texture():
+    display = Image.new("RGBA", (512, 383), (0, 200, 0, 255))
+    storage = NA._encode_storage(display, "pendulum", 512, 1024)
+    assert storage.size == (512, 1024)
+    assert storage.getpixel((256, 100))[:3] == (0, 200, 0)
+    assert storage.getpixel((256, 900))[3] == 0
+
+    preview = NA._preview_from_storage(storage, "pendulum")
+    assert preview.size == (512, 383)
+    assert preview.getpixel((256, 191))[:3] == (0, 200, 0)
 
 
 def test_family_maps_to_art_for_restore():
@@ -93,10 +104,11 @@ def test_status_overframe_is_not_eligible(monkeypatch, tmp_path):
     assert st["exists"] is True
     assert st["registered"] is True
     assert st["eligible"] is False
+    assert st["kind"] == "other"
     assert st["reason"]
 
 
-def test_status_accepts_pendulum_512x1024(monkeypatch, tmp_path):
+def test_status_pendulum_uses_display_window(monkeypatch, tmp_path):
     from mdstudio.ops import overframe as OF
 
     img = Image.new("RGBA", (512, 1024), (0, 0, 255, 255))
@@ -105,11 +117,29 @@ def test_status_accepts_pendulum_512x1024(monkeypatch, tmp_path):
     monkeypatch.setattr(OF, "gate_registered", lambda ctx: set())
     monkeypatch.setattr(NA, "_scratch_path", lambda ctx, card: tmp_path / "x.png")
 
-    st = NA.status(_ctx(), 1, code=13)
+    st = NA.status(_ctx(), 1)
     assert st["eligible"] is True
-    assert st["target_width"] == 512
-    assert st["target_height"] == 1024
     assert st["kind"] == "pendulum"
+    assert st["storage_width"] == 512
+    assert st["storage_height"] == 1024
+    assert st["display_width"] == 512
+    assert st["display_height"] == 383
+
+
+def test_status_accepts_higher_resolution_square(monkeypatch, tmp_path):
+    from mdstudio.ops import overframe as OF
+
+    img = Image.new("RGBA", (1024, 1024), (255, 0, 0, 255))
+    meta = {"width": 1024, "height": 1024, "native": False, "overframe": False}
+    monkeypatch.setattr(OF, "read_illust", lambda ctx, card: (img, meta))
+    monkeypatch.setattr(OF, "gate_registered", lambda ctx: set())
+    monkeypatch.setattr(NA, "_scratch_path", lambda ctx, card: tmp_path / "x.png")
+
+    st = NA.status(_ctx(), 1)
+    assert st["eligible"] is True
+    assert st["kind"] == "normal"
+    assert st["display_width"] == 1024
+    assert st["display_height"] == 1024
 
 
 def test_apply_refuses_when_already_modified(monkeypatch, tmp_path):

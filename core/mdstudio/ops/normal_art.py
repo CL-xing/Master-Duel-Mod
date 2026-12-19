@@ -1,13 +1,18 @@
-"""普通 512×512 / 灵摆 512×1024 卡图：原地替换插图，不改超框登记。
+"""普通 / 灵摆卡图：按游戏实装插图区编辑，再写回卡图存储纹理。
 
-游戏里普通卡的插图资源与超框卡图是同一个 bundle：``Card/Images/Illust/tcg/<卡号>``。
-普通卡是 512×512，灵摆卡是 512×1024。超框卡把它换成 704×1024（或 512×1024 满画幅）
-并往 ``of_card_asset`` 写登记；普通卡图只换插图本身，登记表一行都不动。
+游戏里卡图资源都在 ``Card/Images/Illust/tcg/<卡号>``：
 
-范围：
-* 普通卡只处理当前确实是 512×512 的插图，灵摆卡只处理 512×1024 的插图；
-* 已经登记成超框（官方或本工具做的）的卡不走这条路，它请用「超框卡图」页；
-* 同一张卡已有本工具的改写时先点「复原」才能再生成，跟超框、动画同一口径。
+* 普通卡是方图（通常是 512×512），游戏把它当作正方形插图显示；
+* 灵摆卡是 1:2 的竖图（通常是 512×1024），但 RawImage 把整张纹理映射到卡面上，
+  卡框实际露出的插图区只占其中一段（约 605×452 的卡片坐标，对应显示区 512×383）。
+  所以不能把图片直接铺满 512×1024——那样在游戏里只会看到一小块、或者被拉变形。
+
+这里按 ``MD-Card-Mod-Tool`` 的存储契约处理：
+* 方图：显示区 == 存储纹理，直接输出目标尺寸；
+* 1:2 图：编辑器用卡框露出的显示区（512×383 等），写入时把它映射回存储纹理里
+  对应的一段（StoredArtWindow），其余部分留透明，由卡框遮住；
+* 只接受当前纹理本身是正方形或 1:2 的插图（允许更高分辨率），不按 512/1024 写死；
+* 已经登记成超框的卡不走这条路；同一张卡已有本工具的改写时先复原。
 
 写入仍走 Tx：原 bundle 进 baseline，复原时写回原版；游戏本体里的初始卡图
 （StreamingAssets）不会被动，只在当前账号缓存里新建一份。
@@ -27,11 +32,25 @@ log = logging.getLogger("mdstudio")
 
 OP = "normalart.set"
 OPS = (OP,)
-SIZE = 512
-NORMAL_SIZE = (512, 512)
-PENDULUM_SIZE = (512, 1024)
 KIND_NORMAL = "normal"
 KIND_PENDULUM = "pendulum"
+KIND_OTHER = "other"
+MIN_OVERLAP = 28.0
+
+# 游戏 CardPicture prefab 的 704×1024 卡片坐标系（从 PC prefab 读出）：
+# 灵摆 RawImage 把整张 1:2 纹理映射到下面的矩形，卡框再遮住其中不显示的部分。
+_CARD_REF_H = 1054.0
+_CARD_REF_W = _CARD_REF_H * 590.0 / 860.0
+PENDULUM_QUAD = (
+    (704.0 - 622.2 * 704.0 / _CARD_REF_W) / 2.0,
+    512.0 + (62.22 - 797.64 / 2.0) * 1024.0 / _CARD_REF_H,
+    622.2 * 704.0 / _CARD_REF_W,
+    797.64 * 1024.0 / _CARD_REF_H,
+)
+
+# 灵摆卡框模板里最大的连续透明区域（50,185 到 654,636），六种灵摆卡框一致。
+# 这是 704×1024 卡片坐标下的实装插图区。
+PENDULUM_ART_WINDOW = (50.0, 185.0, 605.0, 452.0)
 
 
 def _records(ctx, card: int):
@@ -46,55 +65,99 @@ def ours(ctx) -> set:
     return {int(r.card) for r in ctx.journal.load() if r.card and r.op in OPS}
 
 
-def target_size(ctx, card: int, code=None) -> tuple[int, int]:
-    """这张卡应该写多大：灵摆卡 512×1024，其余普通卡 512×512。
+def shape_kind(width: int, height: int) -> str:
+    """按卡图存储契约判断类型：方图=普通，1:2=灵摆，其余不支持。"""
+    if width <= 0 or height <= 0:
+        return KIND_OTHER
+    if width == height:
+        return KIND_NORMAL
+    if width * 2 == height:
+        return KIND_PENDULUM
+    return KIND_OTHER
 
-    ``code`` 是 CardDB.frame_code(card) 的卡框/卡种值；调用方已经读过卡数据时
-    传进来，省得再开一次卡库。读不到就按普通 512×512 处理，后面尺寸校验还会拦。
+
+def display_size(kind: str, width: int, height: int) -> tuple[int, int]:
+    """编辑器里实际显示的插图区尺寸。
+
+    灵摆卡的显示区只取卡框露出的那一段，不是整张 1:2 存储纹理。
     """
-    if code is None:
-        try:
-            from mdstudio.core.cards import CardDB
-
-            code = CardDB(ctx.game).load().frame_code(int(card))
-        except Exception:
-            code = -1
-    try:
-        from mdstudio.ops import overframe as OF
-
-        if int(code) in OF.PENDULUM:
-            return PENDULUM_SIZE
-    except Exception:
-        pass
-    return NORMAL_SIZE
+    if kind == KIND_PENDULUM:
+        _, _, aw, ah = PENDULUM_ART_WINDOW
+        return int(width), max(1, int(round(width * ah / aw)))
+    return int(width), int(height)
 
 
-def _kind(target) -> str:
-    return KIND_PENDULUM if tuple(target) == PENDULUM_SIZE else KIND_NORMAL
+def storage_window(width: int, height: int) -> tuple[float, float, float, float]:
+    """灵摆 704×1024 卡片坐标里的插图区 → 存储纹理像素坐标。"""
+    qx, qy, qw, qh = PENDULUM_QUAD
+    ax, ay, aw, ah = PENDULUM_ART_WINDOW
+    return ((ax - qx) * width / qw,
+            (ay - qy) * height / qh,
+            aw * width / qw,
+            ah * height / qh)
 
 
-def fit_cover(img: Image.Image, target=(SIZE, SIZE),
-              anchor_x: float = 0.5, anchor_y: float = 0.5) -> Image.Image:
-    """按 cover 方式缩放到 target，再按 anchor 裁成目标尺寸。
+def _window_box(width: int, height: int) -> tuple[int, int, int, int]:
+    x, y, w, h = storage_window(width, height)
+    left = max(0, int(round(x)))
+    top = max(0, int(round(y)))
+    right = min(width, left + max(1, int(round(w))))
+    bottom = min(height, top + max(1, int(round(h))))
+    return left, top, max(1, right - left), max(1, bottom - top)
 
-    anchor_x / anchor_y 范围 0..1：0 取左/上，0.5 居中，1 取右/下。
-    图片本来就比目标小也一样会等比放大到填满；超框部分由 anchor 决定截哪一段。
-    这种裁法对 512×512 普通卡和 512×1024 灵摆卡通用。
-    """
-    tw, th = int(target[0]), int(target[1])
-    ax = max(0.0, min(1.0, float(anchor_x)))
-    ay = max(0.0, min(1.0, float(anchor_y)))
+
+def _preview_from_storage(img: Image.Image, kind: str) -> Image.Image:
+    """把当前存储纹理换成游戏里实际看到的插图区。"""
     img = img.convert("RGBA")
-    if img.size == (tw, th):
+    if kind != KIND_PENDULUM:
         return img
-    k = max(tw / max(img.width, 1), th / max(img.height, 1))
-    w = max(tw, int(round(img.width * k)))
-    h = max(th, int(round(img.height * k)))
-    if (w, h) != img.size:
-        img = img.resize((w, h), Image.LANCZOS)
-    left = int(round((w - tw) * ax))
-    top = int(round((h - th) * ay))
-    return img.crop((left, top, left + tw, top + th))
+    x, y, w, h = _window_box(*img.size)
+    crop = img.crop((x, y, x + w, y + h))
+    return crop.resize(display_size(kind, *img.size), Image.LANCZOS)
+
+
+def _encode_storage(display: Image.Image, kind: str, width: int, height: int) -> Image.Image:
+    """把编辑器里的显示图放回存储纹理；灵摆只写实装插图区，其余透明。"""
+    display = display.convert("RGBA")
+    if kind != KIND_PENDULUM:
+        if display.size != (width, height):
+            display = display.resize((width, height), Image.LANCZOS)
+        return display
+
+    x, y, w, h = _window_box(width, height)
+    piece = display.resize((w, h), Image.LANCZOS)
+    storage = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    storage.paste(piece, (x, y), piece)
+    return storage
+
+
+def _clamp_offsets(img_w: float, img_h: float, display_w: float, display_h: float,
+                   offset_x: float, offset_y: float) -> tuple[float, float]:
+    """与参考编辑器一致：至少让 28px 的画面留在画框里，避免图片被拖出视野。"""
+    ox = min(MIN_OVERLAP, max(0.0, img_w / 2.0))
+    oy = min(MIN_OVERLAP, max(0.0, img_h / 2.0))
+    max_x = max(0.0, (display_w + img_w) / 2.0 - ox)
+    max_y = max(0.0, (display_h + img_h) / 2.0 - oy)
+    return (max(-max_x, min(max_x, float(offset_x))),
+            max(-max_y, min(max_y, float(offset_y))))
+
+
+def render_display(source: Image.Image, display_w: int, display_h: int,
+                   image_scale: float, offset_x: float = 0.0,
+                   offset_y: float = 0.0) -> Image.Image:
+    """把源图按 image_scale（源图像素 → 显示区像素）和偏移画到透明的显示区。"""
+    if image_scale <= 0:
+        raise MDStudioError(tr("image scale must be greater than 0"))
+    src = source.convert("RGBA")
+    dw = max(1, int(round(src.width * image_scale)))
+    dh = max(1, int(round(src.height * image_scale)))
+    scaled = src if src.size == (dw, dh) else src.resize((dw, dh), Image.LANCZOS)
+    offset_x, offset_y = _clamp_offsets(dw, dh, display_w, display_h, offset_x, offset_y)
+    canvas = Image.new("RGBA", (display_w, display_h), (0, 0, 0, 0))
+    x = int(round(display_w / 2.0 + offset_x - dw / 2.0))
+    y = int(round(display_h / 2.0 + offset_y - dh / 2.0))
+    canvas.paste(scaled, (x, y), scaled)
+    return canvas
 
 
 def _scratch_path(ctx, card: int) -> Path:
@@ -103,18 +166,15 @@ def _scratch_path(ctx, card: int) -> Path:
     return d / f"{int(card)}_game.png"
 
 
-def status(ctx, card: int, code=None) -> dict:
-    """这张卡的卡图状况。返回的 path 是导出到缓存的当前卡图，供界面预览。"""
+def status(ctx, card: int) -> dict:
+    """这张卡的卡图状况。返回的 path 是游戏实装插图区的预览图。"""
     from mdstudio.ops import overframe as OF
 
     card = int(card)
-    target = target_size(ctx, card, code)
     img, meta = OF.read_illust(ctx, card)
     if img is None:
         return {"exists": False, "error": meta.get("error"),
-                "ours": has_ours(ctx, card),
-                "target_width": target[0], "target_height": target[1],
-                "kind": _kind(target)}
+                "ours": has_ours(ctx, card)}
 
     try:
         registered = card in OF.gate_registered(ctx)
@@ -123,22 +183,25 @@ def status(ctx, card: int, code=None) -> dict:
 
     ours_here = has_ours(ctx, card)
     w, h = int(meta.get("width") or img.width), int(meta.get("height") or img.height)
-    matches = (w, h) == target and not meta.get("overframe")
-    eligible = matches and not registered and not ours_here
+    kind = shape_kind(w, h)
+    display_w, display_h = display_size(kind, w, h)
+    is_overframe = bool(meta.get("overframe"))
+    supported = kind in (KIND_NORMAL, KIND_PENDULUM)
+    eligible = supported and not registered and not ours_here and not is_overframe
+
     if ours_here:
         reason = tr("this card already has normal card art from this tool; restore it first")
-    elif registered:
+    elif registered or is_overframe:
         reason = tr("this card is registered as over-frame card art; use the over-frame page")
-    elif not matches:
-        reason = tr("this card is not a standard %sx%s illustration (%sx%s)") \
-                 % (target[0], target[1], w, h)
+    elif not supported:
+        reason = tr("this card art is neither square nor 1:2 (%sx%s)") % (w, h)
     else:
         reason = ""
 
     path = ""
     try:
         out = _scratch_path(ctx, card)
-        img.save(out)
+        _preview_from_storage(img, kind).save(out)
         path = str(out)
     except OSError:
         pass
@@ -149,21 +212,23 @@ def status(ctx, card: int, code=None) -> dict:
         "native": bool(meta.get("native")),
         "width": w,
         "height": h,
-        "normal": matches,
-        "overframe": bool(meta.get("overframe")),
+        "storage_width": w,
+        "storage_height": h,
+        "display_width": display_w,
+        "display_height": display_h,
+        "kind": kind,
+        "normal": kind == KIND_NORMAL,
+        "overframe": is_overframe,
         "registered": registered,
         "ours": ours_here,
         "eligible": eligible,
         "reason": reason,
-        "target_width": target[0],
-        "target_height": target[1],
-        "kind": _kind(target),
     }
 
 
-def apply(ctx, card: int, image, code=None,
-          anchor_x: float = 0.5, anchor_y: float = 0.5):
-    """把 image 裁成目标尺寸（普通 512×512 / 灵摆 512×1024）并写进卡图 bundle。"""
+def apply(ctx, card: int, image, image_scale=None,
+          offset_x: float = 0.0, offset_y: float = 0.0):
+    """把 image 按当前卡图的实装插图区构图后写进存储纹理。"""
     from mdstudio.ops import overframe as OF
 
     card = int(card)
@@ -181,29 +246,47 @@ def apply(ctx, card: int, image, code=None,
     if not src:
         raise MDStudioError(tr("card %s has no artwork on disk") % card)
 
-    target = target_size(ctx, card, code)
     cur, meta = OF.read_illust(ctx, card)
     if cur is None:
         raise MDStudioError(meta.get("error") or tr("card %s has no artwork") % card)
-    if cur.size != target or meta.get("overframe"):
-        raise MDStudioError(tr("card %s is not a standard %sx%s illustration (%sx%s)")
-                           % (card, target[0], target[1], cur.width, cur.height))
 
+    kind = shape_kind(*cur.size)
+    if kind not in (KIND_NORMAL, KIND_PENDULUM) or meta.get("overframe"):
+        raise MDStudioError(tr("card %s art is neither square nor 1:2 (%sx%s)")
+                           % (card, cur.width, cur.height))
+
+    display_w, display_h = display_size(kind, *cur.size)
     with Image.open(image) as im:
-        img = fit_cover(im, target, anchor_x, anchor_y)
+        source = im.convert("RGBA")
+
+    if image_scale is None:
+        image_scale = max(display_w / max(source.width, 1), display_h / max(source.height, 1))
+    image_scale = float(image_scale)
+    if image_scale <= 0:
+        raise MDStudioError(tr("image scale must be greater than 0"))
+
+    display = render_display(source, display_w, display_h, image_scale, offset_x, offset_y)
+    storage = _encode_storage(display, kind, *cur.size)
 
     tx = Tx(ctx, OP, card)
     h = get_crc(OF.illust_logical(card))
-    tx.put_file(h, OF._replace_illust(src.read_bytes(), img))
-    tx.rec.meta = {"source": str(image), "width": target[0], "height": target[1],
-                   "kind": _kind(target), "native_source": bool(native),
-                   "anchor_x": round(max(0.0, min(1.0, float(anchor_x))), 4),
-                   "anchor_y": round(max(0.0, min(1.0, float(anchor_y))), 4)}
+    tx.put_file(h, OF._replace_illust(src.read_bytes(), storage))
+    tx.rec.meta = {
+        "source": str(image),
+        "kind": kind,
+        "native_source": bool(native),
+        "display_width": display_w, "display_height": display_h,
+        "storage_width": cur.width, "storage_height": cur.height,
+        "image_scale": round(image_scale, 6),
+        "offset_x": round(float(offset_x), 3),
+        "offset_y": round(float(offset_y), 3),
+    }
     tx.commit()
     return {"path": str(ctx.game.path_for(h)),
             "native_source": bool(native),
-            "width": target[0], "height": target[1],
-            "kind": _kind(target)}
+            "width": cur.width, "height": cur.height,
+            "display_width": display_w, "display_height": display_h,
+            "kind": kind}
 
 
 def remove(ctx, card: int):

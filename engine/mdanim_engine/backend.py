@@ -1537,12 +1537,12 @@ class Backend:
         return {"cards": sorted(NA.ours(self._ctx()))}
 
     def normalart_status(self, card: int) -> dict:
-        """当前卡图状态 + 普通 512×512 / 灵摆 512×1024 卡图能不能改。"""
+        """当前卡图状态 + 普通 / 灵摆卡图能不能改。"""
         from mdstudio.ops import normal_art as NA
 
         ctx = self._ctx()
         db = self._names(ctx)
-        data = NA.status(ctx, int(card), code=db.frame_code(int(card)))
+        data = NA.status(ctx, int(card))
         data["real"] = db.placeholder_of(int(card))
         data.update(self._flags(self._index(ctx), int(card)))
         return data

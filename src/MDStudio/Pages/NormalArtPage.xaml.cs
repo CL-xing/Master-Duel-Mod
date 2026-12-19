@@ -5,6 +5,7 @@ using MDStudio.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
@@ -14,12 +15,13 @@ using Windows.Storage.Pickers;
 namespace MDStudio.Pages;
 
 /// <summary>
-/// 普通 / 灵摆卡图页：替换普通 512×512 或灵摆 512×1024 的插图纹理，不登记超框。
+/// 普通 / 灵摆卡图页：替换普通（方图）或灵摆（1:2 竖图）的插图纹理，不登记超框。
 ///
 /// 游戏里普通卡图的 bundle 与超框卡图共用同一个资源
-/// （Card/Images/Illust/tcg/&lt;卡号&gt;）。这里只允许当前尺寸与卡型相符、且没有
-/// 超框登记的卡：超框卡走「超框卡图」页。目标尺寸由卡框/卡种决定；超出目标比例的
-/// 图片按 cover 方式缩放，再用“水平/垂直裁剪位置”滑块决定截哪一段。
+/// （Card/Images/Illust/tcg/&lt;卡号&gt;）。这里只允许当前纹理是正方形或 1:2、
+/// 且没有超框登记的卡：超框卡走「超框卡图」页。灵摆卡在游戏里只露出 512×1024
+/// 存储纹理中的实装插图区（512×383 左右），所以编辑器按显示区构图，写入时再
+/// 映射回存储纹理。图片可以拖动、滚轮/滑杆缩放，布局算法与 MD-Card-Mod-Tool 一致。
 /// </summary>
 public sealed partial class NormalArtPage : Page
 {
@@ -34,9 +36,16 @@ public sealed partial class NormalArtPage : Page
     private bool _eligible;
     private bool _ours;
     private bool _locked;
-    private bool _cropReady;
+    private bool _zoomReady;
+    private bool _dragging;
+    private Point _dragStart;
+    private double _dragOffsetX, _dragOffsetY;
+    private double _zoom = 1.0;          // 相对“铺满”的缩放：1.0 = 100%
+    private double _offsetX, _offsetY;   // 显示区像素，相对显示区中心
+    private double _displayW = 512, _displayH = 512;
+    private double _storageW = 512, _storageH = 512;
+    private double _fillScale = 1.0;
     private double _viewportW = 288, _viewportH = 288;
-    private int _targetW = 512, _targetH = 512;
     private int _selectGen;
     private bool _suppressSelect;
     private CancellationTokenSource? _searchCts;
@@ -49,7 +58,7 @@ public sealed partial class NormalArtPage : Page
         InitializeComponent();
         CardList.ItemsSource = _shown;
         ArtImg.RenderTransform = _artShift;
-        _cropReady = true;
+        _zoomReady = true;
         ClearDetail();
         _ready = true;
     }
@@ -301,9 +310,13 @@ public sealed partial class NormalArtPage : Page
         _eligible = false;
         _ours = false;
         _locked = false;
+        _displayW = 512;
+        _displayH = 512;
+        _storageW = 512;
+        _storageH = 512;
         RestoreButton.IsEnabled = false;
         ApplyBtn.IsEnabled = false;
-        SetPreviewViewportForTarget(512, 512);
+        SetPreviewViewportForDisplay(512, 512);
 
         // 旧预览先收起来，等状态读回来再放新图，避免切卡时还看着上一张。
         ArtImg.Source = null;
@@ -312,6 +325,7 @@ public sealed partial class NormalArtPage : Page
         PreviewHint.Text = "正在读卡图…";
         PreviewHint.Visibility = Visibility.Visible;
         PreviewCaption.Text = "";
+        TargetHint.Text = "新卡图（按游戏实装插图区构图）";
         SetEditable(false);
 
         if (App.Engine is not { } engine) return;
@@ -324,14 +338,28 @@ public sealed partial class NormalArtPage : Page
             });
             if (gen != _selectGen) return;
 
-            var targetW = data.ValueKind == JsonValueKind.Object &&
-                          data.TryGetProperty("target_width", out var twv) ? twv.GetInt32() : 512;
-            var targetH = data.ValueKind == JsonValueKind.Object &&
-                          data.TryGetProperty("target_height", out var thv) ? thv.GetInt32() : 512;
-            if (targetW <= 0 || targetH <= 0) { targetW = 512; targetH = 512; }
-            _targetW = targetW;
-            _targetH = targetH;
-            SetPreviewViewportForTarget(targetW, targetH);
+            var storageW = data.ValueKind == JsonValueKind.Object &&
+                           data.TryGetProperty("storage_width", out var swv) ? swv.GetInt32() : 0;
+            var storageH = data.ValueKind == JsonValueKind.Object &&
+                           data.TryGetProperty("storage_height", out var shv) ? shv.GetInt32() : 0;
+            if (storageW <= 0 || storageH <= 0)
+            {
+                storageW = data.ValueKind == JsonValueKind.Object &&
+                           data.TryGetProperty("width", out var wv0) ? wv0.GetInt32() : 0;
+                storageH = data.ValueKind == JsonValueKind.Object &&
+                           data.TryGetProperty("height", out var hv0) ? hv0.GetInt32() : 0;
+            }
+            var displayW = data.ValueKind == JsonValueKind.Object &&
+                           data.TryGetProperty("display_width", out var dwv) ? dwv.GetInt32() : storageW;
+            var displayH = data.ValueKind == JsonValueKind.Object &&
+                           data.TryGetProperty("display_height", out var dhv) ? dhv.GetInt32() : storageH;
+            if (storageW <= 0 || storageH <= 0) { storageW = 512; storageH = 512; }
+            if (displayW <= 0 || displayH <= 0) { displayW = storageW; displayH = storageH; }
+            _storageW = storageW;
+            _storageH = storageH;
+            _displayW = displayW;
+            _displayH = displayH;
+            SetPreviewViewportForDisplay(displayW, displayH);
 
             var exists = data.ValueKind == JsonValueKind.Object &&
                          data.TryGetProperty("exists", out var ex) && ex.GetBoolean();
@@ -348,8 +376,8 @@ public sealed partial class NormalArtPage : Page
             _locked = data.TryGetProperty("locked", out var lk) && lk.GetBoolean();
             _eligible = data.TryGetProperty("eligible", out var el) && el.GetBoolean();
             var registered = data.TryGetProperty("registered", out var rg) && rg.GetBoolean();
-            var w = data.TryGetProperty("width", out var wv) ? wv.GetInt32() : 0;
-            var h = data.TryGetProperty("height", out var hv) ? hv.GetInt32() : 0;
+            var w = data.TryGetProperty("width", out var wv) ? wv.GetInt32() : storageW;
+            var h = data.TryGetProperty("height", out var hv) ? hv.GetInt32() : storageH;
             var path = data.TryGetProperty("path", out var pv) && pv.ValueKind == JsonValueKind.String
                 ? pv.GetString() ?? "" : "";
             var reason = data.TryGetProperty("reason", out var rv) && rv.ValueKind == JsonValueKind.String
@@ -370,7 +398,8 @@ public sealed partial class NormalArtPage : Page
                 PreviewHint.Visibility = Visibility.Visible;
             }
 
-            PreviewCaption.Text = $"{w} × {h}";
+            TargetHint.Text = $"新卡图（实装插图区 {displayW} × {displayH} / 游戏纹理 {storageW} × {storageH}）";
+            PreviewCaption.Text = $"显示 {displayW} × {displayH} · 存储 {storageW} × {storageH}";
             if (_ours) PreviewCaption.Text += " · 已自改";
             else if (registered) PreviewCaption.Text += " · 超框卡图";
 
@@ -390,7 +419,7 @@ public sealed partial class NormalArtPage : Page
                 // 已经挂着本工具写的卡图：要换图先复原。仍保留编辑区，
                 // 让用户能看到当前图并直接点右上角复原。
                 SetEditable(true);
-                InfoText.Text = $"这张卡已经挂着本工具写的 {w} × {h} 卡图。要换一张，请先点右上角「复原」。";
+                InfoText.Text = "这张卡已经挂着本工具写的卡图。要换一张，请先点右上角「复原」。";
                 PickImageButton.IsEnabled = false;
                 ApplyBtn.IsEnabled = false;
                 RestoreButton.IsEnabled = true;
@@ -399,16 +428,16 @@ public sealed partial class NormalArtPage : Page
 
             if (!_eligible)
             {
-                SetEditable(false, $"这张卡不是 {targetW} × {targetH} 卡图",
+                SetEditable(false, "这张卡不能改",
                     string.IsNullOrEmpty(reason)
-                        ? "普通/灵摆卡图功能只支持 512×512 的普通卡和 512×1024 的灵摆卡。"
+                        ? "普通/灵摆卡图功能只支持正方形或 1:2 竖图的插图。"
                         : reason);
                 PickImageButton.IsEnabled = false;
                 return;
             }
 
             SetEditable(true);
-            InfoText.Text = $"当前是 {w} × {h} 卡图，可以替换。写入只改当前账号缓存里的插图 bundle，不改超框登记。";
+            InfoText.Text = $"当前实装插图区是 {displayW} × {displayH}（游戏纹理 {storageW} × {storageH}），可以替换。写入只改当前账号缓存里的插图 bundle，不改超框登记。";
             PickImageButton.IsEnabled = true;
             ApplyBtn.IsEnabled = _imagePath is not null;
             RestoreButton.IsEnabled = false;
@@ -429,18 +458,21 @@ public sealed partial class NormalArtPage : Page
         _eligible = false;
         _ours = false;
         _locked = false;
-        _targetW = 512;
-        _targetH = 512;
+        _displayW = 512;
+        _displayH = 512;
+        _storageW = 512;
+        _storageH = 512;
         CardName.Text = "选一张卡";
         CardMeta.Text = "";
         ResetImage();
-        SetPreviewViewportForTarget(512, 512);
+        SetPreviewViewportForDisplay(512, 512);
         ArtImg.Source = null;
         ArtImg.Visibility = Visibility.Collapsed;
         EmptySlot.Visibility = Visibility.Visible;
         PreviewHint.Text = "从左边选一张卡";
         PreviewHint.Visibility = Visibility.Visible;
         PreviewCaption.Text = "";
+        TargetHint.Text = "新卡图（按游戏实装插图区构图）";
         ApplyBtn.IsEnabled = false;
         RestoreButton.IsEnabled = false;
         PickImageButton.IsEnabled = true;
@@ -464,22 +496,27 @@ public sealed partial class NormalArtPage : Page
     {
         _imagePath = null;
         _selectedBmp = null;
+        _zoom = 1.0;
+        _offsetX = 0;
+        _offsetY = 0;
+        _dragging = false;
+        _fillScale = 1.0;
         ImageBox.Text = "";
         _artShift.X = 0;
         _artShift.Y = 0;
-        _cropReady = false;
-        CropXSlider.IsEnabled = false;
-        CropYSlider.IsEnabled = false;
-        CropXSlider.Value = 0.5;
-        CropYSlider.Value = 0.5;
-        _cropReady = true;
+        _zoomReady = false;
+        ZoomSlider.IsEnabled = false;
+        ResetViewButton.IsEnabled = false;
+        ZoomSlider.Value = 100;
+        ZoomText.Text = "100%";
+        _zoomReady = true;
     }
 
-    private void SetPreviewViewportForTarget(int targetW, int targetH)
+    private void SetPreviewViewportForDisplay(double displayW, double displayH)
     {
-        if (targetW <= 0 || targetH <= 0) { targetW = 512; targetH = 512; }
-        var scale = Math.Min(288.0 / targetW, 432.0 / targetH);
-        SetViewport(Math.Round(targetW * scale), Math.Round(targetH * scale));
+        if (displayW <= 0 || displayH <= 0) { displayW = 512; displayH = 512; }
+        var scale = Math.Min(288.0 / displayW, 288.0 / displayH);
+        SetViewport(Math.Round(displayW * scale), Math.Round(displayH * scale));
     }
 
     private void SetViewport(double w, double h)
@@ -496,6 +533,16 @@ public sealed partial class NormalArtPage : Page
     private void ShowCurrentPreview(BitmapImage bmp)
     {
         _selectedBmp = null;
+        _zoom = 1.0;
+        _offsetX = 0;
+        _offsetY = 0;
+        _dragging = false;
+        _zoomReady = false;
+        ZoomSlider.IsEnabled = false;
+        ResetViewButton.IsEnabled = false;
+        ZoomSlider.Value = 100;
+        ZoomText.Text = "100%";
+        _zoomReady = true;
         _artShift.X = 0;
         _artShift.Y = 0;
         ArtImg.Width = _viewportW;
@@ -506,36 +553,144 @@ public sealed partial class NormalArtPage : Page
         PreviewHint.Visibility = Visibility.Collapsed;
     }
 
-    private void UpdateCropPreview()
+    private void UpdateEditorPreview()
     {
-        if (_selectedBmp is null || _targetW <= 0 || _targetH <= 0) return;
+        if (_selectedBmp is null) return;
         var iw = _selectedBmp.PixelWidth;
         var ih = _selectedBmp.PixelHeight;
-        if (iw <= 0 || ih <= 0) return;
+        if (iw <= 0 || ih <= 0 || _displayW <= 0 || _displayH <= 0) return;
 
-        // 跟后端 fit_cover 同一套算法：先缩到 cover 的目标像素尺寸，再按 anchor 裁，
-        // 最后按视口 / 目标的比例缩到屏幕上，滑块调到哪就预览到哪。
-        var k = Math.Max((double)_targetW / iw, (double)_targetH / ih);
-        var rw = Math.Max(_targetW, Math.Round(iw * k));
-        var rh = Math.Max(_targetH, Math.Round(ih * k));
-        var left = Math.Round((rw - _targetW) * CropXSlider.Value);
-        var top = Math.Round((rh - _targetH) * CropYSlider.Value);
-        var sx = _viewportW / _targetW;
-        var sy = _viewportH / _targetH;
-        ArtImg.Width = rw * sx;
-        ArtImg.Height = rh * sy;
-        _artShift.X = -left * sx;
-        _artShift.Y = -top * sy;
+        _fillScale = Math.Max(_displayW / iw, _displayH / ih);
+        var scale = _fillScale * _zoom;
+        var imgW = iw * scale;
+        var imgH = ih * scale;
+
+        var overlapX = Math.Min(28.0, Math.Max(0.0, imgW / 2.0));
+        var overlapY = Math.Min(28.0, Math.Max(0.0, imgH / 2.0));
+        var maxX = Math.Max(0.0, (_displayW + imgW) / 2.0 - overlapX);
+        var maxY = Math.Max(0.0, (_displayH + imgH) / 2.0 - overlapY);
+        _offsetX = Math.Clamp(_offsetX, -maxX, maxX);
+        _offsetY = Math.Clamp(_offsetY, -maxY, maxY);
+
+        var viewScale = _viewportW / _displayW;
+        ArtImg.Width = imgW * viewScale;
+        ArtImg.Height = imgH * viewScale;
+        _artShift.X = (_viewportW - imgW * viewScale) / 2.0 + _offsetX * viewScale;
+        _artShift.Y = (_viewportH - imgH * viewScale) / 2.0 + _offsetY * viewScale;
         ArtImg.Source = _selectedBmp;
         ArtImg.Visibility = Visibility.Visible;
         EmptySlot.Visibility = Visibility.Collapsed;
         PreviewHint.Visibility = Visibility.Collapsed;
     }
 
-    private void CropSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    private void ZoomSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (!_cropReady) return;
-        UpdateCropPreview();
+        if (!_zoomReady) return;
+        _zoom = Math.Clamp(ZoomSlider.Value / 100.0, 0.01, 20.0);
+        ZoomText.Text = $"{ZoomSlider.Value:0}%";
+        UpdateEditorPreview();
+    }
+
+    private void ResetView()
+    {
+        if (_selectedBmp is null) return;
+        _zoom = 1.0;
+        _offsetX = 0;
+        _offsetY = 0;
+        _zoomReady = false;
+        ZoomSlider.Value = 100;
+        _zoomReady = true;
+        ZoomText.Text = "100%";
+        UpdateEditorPreview();
+    }
+
+    private void ResetView_Click(object sender, RoutedEventArgs e)
+    {
+        ResetView();
+    }
+
+    private bool CanEditImage =>
+        _selectedBmp is not null && _eligible && !_locked && !_ours;
+
+    private void PreviewSlot_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!CanEditImage) return;
+        var point = e.GetCurrentPoint(PreviewSlot);
+        if (!point.Properties.IsLeftButtonPressed) return;
+        _dragging = true;
+        _dragStart = point.Position;
+        _dragOffsetX = _offsetX;
+        _dragOffsetY = _offsetY;
+        PreviewSlot.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void PreviewSlot_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_dragging) return;
+        var p = e.GetCurrentPoint(PreviewSlot).Position;
+        var viewScale = _viewportW / _displayW;
+        if (viewScale <= 0) return;
+        _offsetX = _dragOffsetX + (p.X - _dragStart.X) / viewScale;
+        _offsetY = _dragOffsetY + (p.Y - _dragStart.Y) / viewScale;
+        UpdateEditorPreview();
+        e.Handled = true;
+    }
+
+    private void PreviewSlot_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        PreviewSlot.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void PreviewSlot_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _dragging = false;
+    }
+
+    private void PreviewSlot_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (!CanEditImage) return;
+        var point = e.GetCurrentPoint(PreviewSlot);
+        var delta = point.Properties.MouseWheelDelta;
+        if (delta == 0) return;
+        ZoomAround(point.Position, delta > 0 ? 1.12 : 25.0 / 28.0);
+        e.Handled = true;
+    }
+
+    private void PreviewSlot_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (!CanEditImage) return;
+        ResetView();
+        e.Handled = true;
+    }
+
+    private void ZoomAround(Point cursor, double factor)
+    {
+        if (_selectedBmp is null || _fillScale <= 0) return;
+        var oldZoom = _zoom;
+        var newZoom = Math.Clamp(oldZoom * factor, 0.01, 20.0);
+        if (Math.Abs(newZoom - oldZoom) < 1e-9) return;
+
+        var viewScale = _viewportW / _displayW;
+        if (viewScale <= 0) return;
+        var cx = (cursor.X - _viewportW / 2.0) / viewScale;
+        var cy = (cursor.Y - _viewportH / 2.0) / viewScale;
+        var oldScale = _fillScale * oldZoom;
+        var ix = (cx - _offsetX) / oldScale;
+        var iy = (cy - _offsetY) / oldScale;
+        _zoom = newZoom;
+        var newScale = _fillScale * newZoom;
+        _offsetX = cx - ix * newScale;
+        _offsetY = cy - iy * newScale;
+
+        _zoomReady = false;
+        ZoomSlider.Value = Math.Clamp(_zoom * 100.0, ZoomSlider.Minimum, ZoomSlider.Maximum);
+        _zoomReady = true;
+        ZoomText.Text = $"{ZoomSlider.Value:0}%";
+        UpdateEditorPreview();
     }
 
     private async Task<string?> PickImageAsync()
@@ -565,17 +720,20 @@ public sealed partial class NormalArtPage : Page
         ImageBox.Text = Path.GetFileName(f);
         var bmp = await LoadFileBitmapAsync(f);
         _selectedBmp = bmp;
-        _cropReady = false;
-        CropXSlider.Value = 0.5;
-        CropYSlider.Value = 0.5;
-        _cropReady = true;
-        var canCrop = _eligible && !_locked && !_ours;
-        CropXSlider.IsEnabled = canCrop;
-        CropYSlider.IsEnabled = canCrop;
-        UpdateCropPreview();
-        PreviewCaption.Text = $"新卡图预览（写入为 {_targetW} × {_targetH}）";
-        ApplyBtn.IsEnabled = canCrop;
-        SetStatus("已选择新卡图，可调整裁剪位置后点「生成卡图」写入游戏。");
+        _zoom = 1.0;
+        _offsetX = 0;
+        _offsetY = 0;
+        _zoomReady = false;
+        ZoomSlider.Value = 100;
+        _zoomReady = true;
+        ZoomText.Text = "100%";
+        var canEdit = _eligible && !_locked && !_ours;
+        ZoomSlider.IsEnabled = canEdit;
+        ResetViewButton.IsEnabled = canEdit;
+        UpdateEditorPreview();
+        PreviewCaption.Text = $"编辑中 · 显示 {_displayW:0} × {_displayH:0} / 存储 {_storageW:0} × {_storageH:0}";
+        ApplyBtn.IsEnabled = canEdit;
+        SetStatus("已选择新卡图，可拖动、缩放调整构图后点「生成卡图」写入游戏。");
     }
 
     private static async Task<BitmapImage> LoadFileBitmapAsync(string path)
@@ -603,7 +761,7 @@ public sealed partial class NormalArtPage : Page
         var meta = string.IsNullOrEmpty(_current.SubtypeCn)
             ? _current.IdText : $"{_current.IdText} · {_current.SubtypeCn}";
         var ok = await Dialogs.ConfirmAsync(XamlRoot, "生成卡图？",
-            $"用选中的图片替换这张卡的 {_targetW} × {_targetH} 卡图。不会改超框登记。",
+            $"用选中的图片替换这张卡的插图（显示 {_displayW:0} × {_displayH:0}，游戏纹理 {_storageW:0} × {_storageH:0}）。不会改超框登记。",
             "生成卡图", title, meta, "之后点「复原」可以还原。");
         if (!ok) return;
 
@@ -619,8 +777,9 @@ public sealed partial class NormalArtPage : Page
             {
                 ["card"] = id,
                 ["image"] = _imagePath,
-                ["anchor_x"] = (double)CropXSlider.Value,
-                ["anchor_y"] = (double)CropYSlider.Value,
+                ["image_scale"] = _fillScale * _zoom,
+                ["offset_x"] = _offsetX,
+                ["offset_y"] = _offsetY,
                 ["dry_run"] = App.DryRun,
             });
             var nativeSource = data.ValueKind == JsonValueKind.Object &&

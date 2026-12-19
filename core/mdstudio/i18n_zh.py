@@ -1188,4 +1188,10 @@ ZH: dict[str, str] = {
         "卡 %s 没有本工具写的普通卡图。",
     "card %s has normal card art from this tool. Restore it first.":
         "卡 %s 已经挂着本工具写的普通卡图，请先「复原」。",
+    "this card art is neither square nor 1:2 (%sx%s)":
+        "这张卡的卡图既不是正方形也不是 1:2 竖图（%s×%s）。",
+    "card %s art is neither square nor 1:2 (%sx%s)":
+        "卡 %s 的卡图既不是正方形也不是 1:2 竖图（%s×%s）。",
+    "image scale must be greater than 0":
+        "图片缩放倍率必须大于 0。",
 }
