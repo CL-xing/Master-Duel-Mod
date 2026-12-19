@@ -242,21 +242,21 @@
                                     x:Name="CardCanvas"
                                     Width="704"
                                     Height="1024"
-                                    Background="White">
+                                    Background="White"
+                                    DoubleTapped="PreviewSlot_DoubleTapped"
+                                    IsDoubleTapEnabled="True"
+                                    PointerCaptureLost="PreviewSlot_PointerCaptureLost"
+                                    PointerMoved="PreviewSlot_PointerMoved"
+                                    PointerPressed="PreviewSlot_PointerPressed"
+                                    PointerReleased="PreviewSlot_PointerReleased"
+                                    PointerWheelChanged="PreviewSlot_PointerWheelChanged">
                                     <Grid
                                         x:Name="ArtSurface"
                                         Canvas.Left="88"
                                         Canvas.Top="190"
                                         Width="529"
                                         Height="529"
-                                        Background="White"
-                                        DoubleTapped="PreviewSlot_DoubleTapped"
-                                        IsDoubleTapEnabled="True"
-                                        PointerCaptureLost="PreviewSlot_PointerCaptureLost"
-                                        PointerMoved="PreviewSlot_PointerMoved"
-                                        PointerPressed="PreviewSlot_PointerPressed"
-                                        PointerReleased="PreviewSlot_PointerReleased"
-                                        PointerWheelChanged="PreviewSlot_PointerWheelChanged">
+                                        Background="White">
                                         <Rectangle
                                             x:Name="EmptySlot"
                                             Stroke="#808080"
@@ -264,16 +264,27 @@
                                             StrokeThickness="1"
                                             RadiusX="12"
                                             RadiusY="12" />
-                                        <Image
-                                            x:Name="ArtImg"
+                                        <!-- 图片必须放进 Canvas：Image 直接作为 Grid 子元素时，超出 529×529 的
+                                             部分会先被布局裁剪，再叠加拖动的 TranslateTransform 后，画框一侧会露出白底。
+                                             Canvas 不约束子元素尺寸，由 ArtSurface 的 Clip 统一裁出实装插图区。 -->
+                                        <Canvas
+                                            x:Name="ArtLayer"
                                             Width="529"
                                             Height="529"
                                             HorizontalAlignment="Left"
                                             VerticalAlignment="Top"
-                                            IsHitTestVisible="False"
-                                            RenderTransformOrigin="0,0"
-                                            Stretch="UniformToFill"
-                                            Visibility="Collapsed" />
+                                            IsHitTestVisible="False">
+                                            <Image
+                                                x:Name="ArtImg"
+                                                Width="529"
+                                                Height="529"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Top"
+                                                IsHitTestVisible="False"
+                                                RenderTransformOrigin="0,0"
+                                                Stretch="UniformToFill"
+                                                Visibility="Collapsed" />
+                                        </Canvas>
                                         <TextBlock
                                             x:Name="PreviewHint"
                                             Margin="16"

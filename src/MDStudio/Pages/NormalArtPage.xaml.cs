@@ -693,6 +693,8 @@ public sealed partial class NormalArtPage : Page
         Canvas.SetTop(ArtSurface, _artY);
         ArtSurface.Width = _artW;
         ArtSurface.Height = _artH;
+        ArtLayer.Width = _artW;
+        ArtLayer.Height = _artH;
         ArtSurface.Clip = new RectangleGeometry { Rect = new Rect(0, 0, _artW, _artH) };
     }
 
@@ -812,23 +814,30 @@ public sealed partial class NormalArtPage : Page
     private bool CanEditImage =>
         _selectedBmp is not null && _eligible && !_locked && !_ours;
 
+    /// <summary>卡片坐标 → 当前卡框的插图区坐标。</summary>
+    private Point ArtLocal(PointerRoutedEventArgs e)
+    {
+        var p = e.GetCurrentPoint(CardCanvas).Position;
+        return new Point(p.X - _artX, p.Y - _artY);
+    }
+
     private void PreviewSlot_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (!CanEditImage) return;
-        var point = e.GetCurrentPoint(ArtSurface);
+        var point = e.GetCurrentPoint(CardCanvas);
         if (!point.Properties.IsLeftButtonPressed) return;
         _dragging = true;
-        _dragStart = point.Position;
+        _dragStart = new Point(point.Position.X - _artX, point.Position.Y - _artY);
         _dragOffsetX = _offsetX;
         _dragOffsetY = _offsetY;
-        ArtSurface.CapturePointer(e.Pointer);
+        CardCanvas.CapturePointer(e.Pointer);
         e.Handled = true;
     }
 
     private void PreviewSlot_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!_dragging) return;
-        var p = e.GetCurrentPoint(ArtSurface).Position;
+        var p = ArtLocal(e);
         _offsetX = _dragOffsetX + (p.X - _dragStart.X);
         _offsetY = _dragOffsetY + (p.Y - _dragStart.Y);
         UpdateEditorPreview();
@@ -839,7 +848,7 @@ public sealed partial class NormalArtPage : Page
     {
         if (!_dragging) return;
         _dragging = false;
-        ArtSurface.ReleasePointerCapture(e.Pointer);
+        CardCanvas.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
     }
 
@@ -851,10 +860,10 @@ public sealed partial class NormalArtPage : Page
     private void PreviewSlot_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         if (!CanEditImage) return;
-        var point = e.GetCurrentPoint(ArtSurface);
+        var point = e.GetCurrentPoint(CardCanvas);
         var delta = point.Properties.MouseWheelDelta;
         if (delta == 0) return;
-        ZoomAround(point.Position, delta > 0 ? 1.12 : 25.0 / 28.0);
+        ZoomAround(ArtLocal(e), delta > 0 ? 1.12 : 25.0 / 28.0);
         e.Handled = true;
     }
 
