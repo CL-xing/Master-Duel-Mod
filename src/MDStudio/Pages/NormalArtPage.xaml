@@ -226,54 +226,76 @@
 
                         <Grid
                             x:Name="PreviewHost"
-                            Width="288"
+                            Width="320"
                             RowSpacing="8">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
-                            <Grid
-                                x:Name="PreviewSlot"
-                                Width="288"
-                                Height="288"
+                            <Viewbox
+                                x:Name="CardViewbox"
+                                Width="320"
                                 HorizontalAlignment="Left"
-                                Background="{ThemeResource LayerFillColorAltBrush}"
-                                DoubleTapped="PreviewSlot_DoubleTapped"
-                                IsDoubleTapEnabled="True"
-                                PointerCaptureLost="PreviewSlot_PointerCaptureLost"
-                                PointerMoved="PreviewSlot_PointerMoved"
-                                PointerPressed="PreviewSlot_PointerPressed"
-                                PointerReleased="PreviewSlot_PointerReleased"
-                                PointerWheelChanged="PreviewSlot_PointerWheelChanged">
-                                <Rectangle
-                                    x:Name="EmptySlot"
-                                    Stroke="{ThemeResource TextFillColorTertiaryBrush}"
-                                    StrokeDashArray="3 3"
-                                    StrokeThickness="1"
-                                    RadiusX="12"
-                                    RadiusY="12" />
-                                <Image
-                                    x:Name="ArtImg"
-                                    Width="288"
-                                    Height="288"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Top"
-                                    IsHitTestVisible="False"
-                                    RenderTransformOrigin="0,0"
-                                    Stretch="UniformToFill"
-                                    Visibility="Collapsed" />
-                                <TextBlock
-                                    x:Name="PreviewHint"
-                                    Margin="16"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Text="从左边选一张卡"
-                                    TextAlignment="Center"
-                                    TextWrapping="Wrap" />
-                            </Grid>
+                                Stretch="Uniform">
+                                <Canvas
+                                    x:Name="CardCanvas"
+                                    Width="704"
+                                    Height="1024"
+                                    Background="White">
+                                    <Grid
+                                        x:Name="ArtSurface"
+                                        Canvas.Left="88"
+                                        Canvas.Top="190"
+                                        Width="529"
+                                        Height="529"
+                                        Background="White"
+                                        DoubleTapped="PreviewSlot_DoubleTapped"
+                                        IsDoubleTapEnabled="True"
+                                        PointerCaptureLost="PreviewSlot_PointerCaptureLost"
+                                        PointerMoved="PreviewSlot_PointerMoved"
+                                        PointerPressed="PreviewSlot_PointerPressed"
+                                        PointerReleased="PreviewSlot_PointerReleased"
+                                        PointerWheelChanged="PreviewSlot_PointerWheelChanged">
+                                        <Rectangle
+                                            x:Name="EmptySlot"
+                                            Stroke="#808080"
+                                            StrokeDashArray="3 3"
+                                            StrokeThickness="1"
+                                            RadiusX="12"
+                                            RadiusY="12" />
+                                        <Image
+                                            x:Name="ArtImg"
+                                            Width="529"
+                                            Height="529"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Top"
+                                            IsHitTestVisible="False"
+                                            RenderTransformOrigin="0,0"
+                                            Stretch="UniformToFill"
+                                            Visibility="Collapsed" />
+                                        <TextBlock
+                                            x:Name="PreviewHint"
+                                            Margin="16"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            Foreground="#666666"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="从左边选一张卡"
+                                            TextAlignment="Center"
+                                            TextWrapping="Wrap" />
+                                    </Grid>
+                                    <Image
+                                        x:Name="FrameImg"
+                                        Width="704"
+                                        Height="1024"
+                                        Canvas.Left="0"
+                                        Canvas.Top="0"
+                                        IsHitTestVisible="False"
+                                        Stretch="Fill"
+                                        Visibility="Collapsed" />
+                                </Canvas>
+                            </Viewbox>
 
                             <TextBlock
                                 x:Name="PreviewCaption"
@@ -302,6 +324,21 @@
                                         <TextBlock
                                             x:Name="InfoText"
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text=""
+                                            TextWrapping="Wrap" />
+
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="预览卡框" />
+                                        <ComboBox
+                                            x:Name="FrameBox"
+                                            HorizontalAlignment="Stretch"
+                                            SelectionChanged="FrameBox_SelectionChanged" />
+                                        <TextBlock
+                                            x:Name="MappingText"
+                                            Foreground="{ThemeResource SystemFillColorCautionBrush}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Text=""
                                             TextWrapping="Wrap" />
@@ -360,6 +397,7 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock
                                                 x:Name="ZoomText"
@@ -373,11 +411,17 @@
                                                 Click="ResetView_Click"
                                                 Content="铺满画框"
                                                 IsEnabled="False" />
+                                            <Button
+                                                x:Name="ShowWholeButton"
+                                                Grid.Column="2"
+                                                Click="ShowWhole_Click"
+                                                Content="显示整图"
+                                                IsEnabled="False" />
                                         </Grid>
                                         <TextBlock
                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="左键拖动图片，滚轮或滑杆缩放，双击画面恢复铺满。"
+                                            Text="操作&#x0a;&#x0a;• 卡框下拉只控制实装预览与构图比例&#x0a;• 左键拖动图片，滚轮或滑杆缩放&#x0a;• 可缩到画框以内，透明处按游戏白色底板显示&#x0a;• 双击画面恢复铺满&#x0a;&#x0a;按实际插图区构图；确认后自动转换为游戏存储纹理。"
                                             TextWrapping="Wrap" />
                                         <Button
                                             x:Name="ApplyBtn"

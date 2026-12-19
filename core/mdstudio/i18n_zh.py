@@ -1192,6 +1192,12 @@ ZH: dict[str, str] = {
         "这张卡的卡图既不是正方形也不是 1:2 竖图（%s×%s）。",
     "card %s art is neither square nor 1:2 (%sx%s)":
         "卡 %s 的卡图既不是正方形也不是 1:2 竖图（%s×%s）。",
+    "card art is neither square nor 1:2 (%sx%s)":
+        "卡图既不是正方形也不是 1:2 竖图（%s×%s）。",
     "image scale must be greater than 0":
         "图片缩放倍率必须大于 0。",
+    "card frame has no transparent art window: %s":
+        "卡框里没有找到透明插图区：%s",
+    "no compatible card frame for this artwork":
+        "这套卡图没有可用的兼容卡框。",
 }

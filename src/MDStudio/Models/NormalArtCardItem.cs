@@ -71,7 +71,7 @@ public sealed class NormalArtCardItem : INotifyPropertyChanged
         OurNormalArt ? "self" : Overframe ? "official" : "none";
 
     public string TagTip =>
-        OurNormalArt ? "本工具写入的普通 512×512 / 灵摆 512×1024 卡图"
+        OurNormalArt ? "本工具写入的普通 / 灵摆卡图"
         : Overframe ? "这张卡当前是超框卡图，请使用「超框卡图」页"
         : "";
 

@@ -1536,13 +1536,13 @@ class Backend:
 
         return {"cards": sorted(NA.ours(self._ctx()))}
 
-    def normalart_status(self, card: int) -> dict:
-        """当前卡图状态 + 普通 / 灵摆卡图能不能改。"""
+    def normalart_status(self, card: int, frame=None) -> dict:
+        """当前卡图状态、兼容卡框与实装插图区。"""
         from mdstudio.ops import normal_art as NA
 
         ctx = self._ctx()
         db = self._names(ctx)
-        data = NA.status(ctx, int(card))
+        data = NA.status(ctx, int(card), frame=frame, code=db.frame_code(int(card)))
         data["real"] = db.placeholder_of(int(card))
         data.update(self._flags(self._index(ctx), int(card)))
         return data
@@ -1865,7 +1865,7 @@ QUERY = {
     "overframe.current": lambda be, card, **kw: be.overframe_current(card),
     "overframe.gate": lambda be, **kw: be.overframe_gate(),
     "normalart.gate": lambda be, **kw: be.normalart_gate(),
-    "normalart.status": lambda be, card, **kw: be.normalart_status(card),
+    "normalart.status": lambda be, card, frame=None, **kw: be.normalart_status(card, frame=frame),
     "overframe.preview": lambda be, card, art=None, subject=None,
         scale=1.0, dx=0, dy=0, lore_alpha=1.0, effect="", holo_scope="", **kw:
         be.overframe_preview(card, art=art, subject=subject,

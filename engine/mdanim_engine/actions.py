@@ -349,8 +349,9 @@ def _of_remove(ctx, card):
 
 
 @register("normalart.apply")
-def _na_apply(ctx, card, image=None, image_scale=None, offset_x=0.0, offset_y=0.0):
-    """把一张图按实装插图区构图并写成普通 / 灵摆卡图；不登记超框。"""
+def _na_apply(ctx, card, image=None, frame=None, image_scale=None,
+              offset_x=0.0, offset_y=0.0):
+    """把一张图按卡框实装插图区构图并写成普通 / 灵摆卡图；不登记超框。"""
     from mdstudio.core.cards import CardDB
     from mdstudio.errors import MDStudioError
     from mdstudio.i18n import tr
@@ -365,8 +366,9 @@ def _na_apply(ctx, card, image=None, image_scale=None, offset_x=0.0, offset_y=0.
     if real:
         raise MDStudioError(tr("card %s is a placeholder copy; the game renders %s")
                             % (int(card), real))
-    return NA.apply(ctx, int(card), image, image_scale=image_scale,
-                    offset_x=float(offset_x), offset_y=float(offset_y))
+    return NA.apply(ctx, int(card), image, frame=frame, image_scale=image_scale,
+                    offset_x=float(offset_x), offset_y=float(offset_y),
+                    code=db.frame_code(int(card)))
 
 
 @register("normalart.remove")
